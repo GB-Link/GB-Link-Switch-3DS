@@ -362,6 +362,15 @@ export class VcBoard extends EventTarget {
         return { byte: reply[0], phase: reply[1] };
     }
 
+    /** Arms, queries, reads replies from or stops the post-table raw stream (firmware with GB_RAW). */
+    async raw(mode) {
+        const reply = await this._request(VC.GB_RAW, VC.STATUS, Uint8Array.of(mode & 0xff));
+        if (reply.length < 5) {
+            throw boardError('raw-unsupported', 'The board firmware does not support the VC-side battle payload. Update the board firmware.');
+        }
+        return new DataView(reply.buffer, reply.byteOffset + 1, 4).getInt32(0, true);
+    }
+
     /**
      * The 3DS's next unit, between the page's own transfers: { result (PEEK), unit }. A unit in `high`'s range, or a block's FD, is
      * left for the sync or block that takes it; with `answer` any other is answered so that the 3DS's game goes on.

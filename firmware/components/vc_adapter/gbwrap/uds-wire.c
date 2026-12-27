@@ -285,6 +285,107 @@ void udsWireSetMaster(struct UDSWire* wire, bool master) {
 	wire->rnWatch = false;
 }
 
+static void _discardRawReceive(struct UDSWire* wire) {
+	uint8_t byte;
+	while (wire->inner.pop(wire->inner.context, &byte)) { /* discarded */ }
+}
+
+static void _rawReplyClear(struct UDSWire* wire) {
+	wire->rawReplyHead = wire->rawReplyCount = 0;
+}
+
+static void _rawReplyPush(struct UDSWire* wire, uint8_t byte) {
+	const unsigned capacity = sizeof(wire->rawReplies);
+	if (wire->rawReplyCount == capacity) {
+		wire->rawReplyHead = (wire->rawReplyHead + 1) % capacity;
+		--wire->rawReplyCount;
+	}
+	const unsigned at = (wire->rawReplyHead + wire->rawReplyCount) % capacity;
+	wire->rawReplies[at] = byte;
+	++wire->rawReplyCount;
+}
+
+static void _enterRaw(struct UDSWire* wire) {
+	_discardRawReceive(wire);
+	wire->rxHead = wire->rxCount = 0;
+	wire->phase = UDS_WIRE_RAW;
+	wire->blockStoring = false;
+	wire->blockRemaining = 0;
+	wire->pending = 0;
+	wire->outstanding = false;
+	wire->preloadHost = false;
+	wire->preloadFill = false;
+	wire->idleZeroSent = true;
+	wire->strandedPending = false;
+	wire->readDebt = 0;
+	wire->rawRefused = false;
+	wire->rawSent = wire->rawReceived = 0;
+	_rawReplyClear(wire);
+	wire->postRawDrain = false;
+	_trace(wire, "raw: the table blocks are over; passing the ACE payload through");
+}
+
+static void _leaveRaw(struct UDSWire* wire) {
+	_discardRawReceive(wire);
+	wire->rxHead = wire->rxCount = 0;
+	wire->phase = UDS_WIRE_IDLE;
+	wire->idleZeroSent = true;
+	wire->strandedPending = false;
+	wire->outstanding = false;
+	wire->preloadHost = false;
+	wire->preloadFill = false;
+	wire->blockIndex = 0;
+	wire->blockStoring = false;
+	wire->blockRemaining = 0;
+	wire->mailMode = false;
+	wire->readDebt = 0;
+	wire->rawAfterBlocks = false;
+	wire->rawRefused = false;
+	wire->rawSent = wire->rawReceived = 0;
+	_rawReplyClear(wire);
+	wire->postRawEmptyLogged = false;
+	wire->postRawPrompted = false;
+	wire->postRawTrace = 0;
+	wire->postRawDrain = true;
+	_trace(wire, "raw: finished; waiting for the first battle action");
+}
+
+void udsWireSetRawAfterBlocks(struct UDSWire* wire, bool enabled) {
+	if (enabled) {
+		wire->rawAfterBlocks = true;
+		wire->postRawDrain = false;
+	} else {
+		wire->rawAfterBlocks = false;
+		if (wire->phase == UDS_WIRE_RAW) _leaveRaw(wire);
+	}
+}
+
+bool udsWireRawRefused(const struct UDSWire* wire) {
+	return wire->rawRefused;
+}
+
+uint32_t udsWireRawOutstanding(const struct UDSWire* wire) {
+	if (wire->phase != UDS_WIRE_RAW || wire->rawReceived >= wire->rawSent) return 0;
+	return wire->rawSent - wire->rawReceived;
+}
+
+int udsWireRawRead(struct UDSWire* wire) {
+	if (wire->phase != UDS_WIRE_RAW || !wire->rawReplyCount) return -1;
+	const unsigned capacity = sizeof(wire->rawReplies);
+	const uint8_t byte = wire->rawReplies[wire->rawReplyHead];
+	wire->rawReplyHead = (wire->rawReplyHead + 1) % capacity;
+	--wire->rawReplyCount;
+	return byte;
+}
+
+void udsWireRawClear(struct UDSWire* wire) {
+	if (wire->phase != UDS_WIRE_RAW) return;
+	uint8_t byte;
+	while (wire->inner.pop(wire->inner.context, &byte)) { /* discard */ }
+	wire->rawSent = wire->rawReceived = 0;
+	_rawReplyClear(wire);
+}
+
 static void _menuEnd(struct UDSWire* wire, uint32_t nowMs) { // GB-Link merge: nowMs
 	if (wire->pendingZero) {
 		// Not the next cycle's stale byte after all: the transfer the cartridge makes once the choice is settled.
@@ -352,6 +453,15 @@ void udsWirePoll(struct UDSWire* wire, uint32_t nowMs) {
 			wire->phase = UDS_WIRE_ROLE;
 		}
 		return; // DOWN with the session up and begun: a sync that timed out; the line stays idle until the session restarts
+	}
+
+	if (wire->phase == UDS_WIRE_RAW) {
+		uint8_t unit;
+		while (wire->inner.pop(wire->inner.context, &unit)) {
+			++wire->rawReceived;
+			_rawReplyPush(wire, unit);
+		}
+		return;
 	}
 
 	uint8_t unused;
@@ -463,6 +573,9 @@ uint8_t udsWirePreload(struct UDSWire* wire) {
 		return UDS_WIRE_IDLE_LINE;
 	case UDS_WIRE_ROLE:
 		return UDS_WIRE_ROLE_SLAVE;
+	case UDS_WIRE_RAW:
+		wire->rawRefused = false;
+		return UDS_WIRE_NO_DATA;
 	case UDS_WIRE_IDLE:
 		return wire->idleZeroSent ? UDS_WIRE_NO_DATA : 0x00;
 	case UDS_WIRE_SYNC:
@@ -863,6 +976,10 @@ static void _pass(struct UDSWire* wire, uint32_t nowMs, uint8_t byte) {
 	wire->outstanding = !storing && !opening && !answered && !wire->preloadFill && !wire->mailMode;
 	wire->outstandingByte = byte;
 	port->flush(port->context);
+	if (wire->rawAfterBlocks && wire->blockIndex >= UDS_WIRE_BLOCKS) {
+		wire->rawAfterBlocks = false;
+		_enterRaw(wire);
+	}
 }
 
 static void _enterPass(struct UDSWire* wire) {
@@ -1043,6 +1160,52 @@ static void _syncByte(struct UDSWire* wire, uint32_t nowMs, uint8_t byte) {
 
 // GB-Link merge (see uds-wire.h)
 enum UDSWirePeek udsWirePeek(struct UDSWire* wire, uint8_t high, bool answer, uint8_t* unit) {
+	if (wire->postRawDrain) {
+		if (wire->phase != UDS_WIRE_IDLE) {
+			if (!wire->postRawEmptyLogged) {
+				wire->postRawEmptyLogged = true;
+				_trace(wire, "post-raw: peek busy in phase %d", (int)wire->phase);
+			}
+			return UDS_WIRE_PEEK_BUSY;
+		}
+		uint8_t byte;
+		if (!wire->postRawEmptyLogged) {
+			wire->postRawEmptyLogged = true;
+			_trace(wire, "post-raw: waiting for the first battle action");
+		}
+		while (wire->inner.peek(wire->inner.context, &byte)) {
+			if ((byte & 0xF0) == high) {
+				*unit = byte;
+				wire->postRawDrain = false;
+				wire->postRawPrompted = false;
+				_trace(wire, "post-raw: first battle action %02X", byte);
+				return UDS_WIRE_PEEK_LEFT;
+			}
+			if (!answer) {
+				*unit = byte;
+				return UDS_WIRE_PEEK_WAITING;
+			}
+			wire->inner.pop(wire->inner.context, &byte);
+			wire->postRawPrompted = false;
+			if (wire->postRawTrace < 16) {
+				++wire->postRawTrace;
+				_trace(wire, "post-raw: %02X is not a battle action; answering FE", byte);
+			}
+			// Keep the 3DS's serial exchange paired while discarding leftovers
+			// from the raw loader stream. Without an answer the game can stop
+			// here before it ever reaches the selected battle action.
+			_send(wire, UDS_WIRE_PEEK_ANSWER);
+			wire->postRawPrompted = true;
+		}
+		if (answer && !wire->postRawPrompted) {
+			// Raw mode consumed the last preloaded byte. One idle unit lets the
+			// 3DS complete its next serial exchange and emit the action.
+			_send(wire, UDS_WIRE_PEEK_ANSWER);
+			wire->postRawPrompted = true;
+			_trace(wire, "post-raw: sent one idle prompt");
+		}
+		return UDS_WIRE_PEEK_NONE;
+	}
 	// The master's last 00 of a sync goes out with its next exchange (a game's rSB is loaded a transfer ahead), so its third loop
 	// counts as over once it has begun
 	const bool between = wire->phase == UDS_WIRE_IDLE ||
@@ -1130,6 +1293,16 @@ void udsWireExchanged(struct UDSWire* wire, uint32_t nowMs, uint8_t masterByte) 
 		break;
 	case UDS_WIRE_PASS:
 		_pass(wire, nowMs, masterByte);
+		break;
+	case UDS_WIRE_RAW:
+		wire->rawRefused = false;
+		if (wire->cable.port.queue(wire->cable.port.context, masterByte)) {
+			++wire->rawSent;
+		} else {
+			wire->rawRefused = true;
+			_trace(wire, "raw: unit %02X refused by the session", masterByte);
+		}
+		wire->cable.port.flush(wire->cable.port.context);
 		break;
 	}
 	wire->lastMaster = masterByte;

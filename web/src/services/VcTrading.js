@@ -142,22 +142,33 @@ function useVcLink(session, link, gen, room, entered = null) {
     session.sitToTable = sit;
     session.sitToTableWithTimeout = sit;
 
-    // A block as the game sends it: its preamble, then the section without the positions a Japanese game leaves out
-    session.readSection = async function (index, dataToSend, skipSync = false) {
+    // A block as the game sends it: its preamble, then the section without the positions a Japanese game leaves out.
+    // `raw` sends the source bytes as they stand (no checks); it is used for the VC-side ACE trigger party.
+    const exchangeSection = async function (index, dataToSend, skipSync, raw) {
         if (this.stopTrade) throw new Error('Trade stopped');
         const bufferedRead = this.isBuffered || skipSync || !this.isLinkTrade || index === 0;
         const length = this.getSectionLength(index, bufferedRead);
         const fillers = this.SECTION_FILLERS?.[index] || {};
-        this.prepareChecksForSection?.();
-        if (index === 2 && this.replacesNames) {
+        if (raw) this.log(`3DS raw section ${index}: sending ${length} bytes`);
+        if (!raw) this.prepareChecksForSection?.();
+        if (!raw && index === 2 && this.replacesNames) {
             if (this.bufferedOtherData?.[index]) this.neutralizeNicknamePatches(this.bufferedOtherData[index]);
             if (dataToSend) dataToSend = this.neutralizeNicknamePatches(new Uint8Array(dataToSend));
         }
-        const useBuffered = this.isBuffered && this.bufferedOtherData && this.bufferedOtherData[index];
+        const useBuffered = !raw && this.isBuffered && this.bufferedOtherData && this.bufferedOtherData[index];
         const source = useBuffered ? this.bufferedOtherData[index] : dataToSend;
         const checker = this.getSectionChecker(index, bufferedRead);
-        const sending = this.checkedSectionData(source || [], length, fillers, checker, index);
-        this.fedSections[index] = new Uint8Array(sending);
+        let sending;
+        if (raw) {
+            if (!source || source.length !== length) {
+                throw new Error(`The raw VC section ${index} is not ${length} bytes.`);
+            }
+            sending = new Uint8Array(length);
+            sending.set(source);
+        } else {
+            sending = this.checkedSectionData(source || [], length, fillers, checker, index);
+            this.fedSections[index] = new Uint8Array(sending);
+        }
 
         const device = [];
         for (let i = 0; i < length;) {
@@ -168,7 +179,11 @@ function useVcLink(session, link, gen, room, entered = null) {
         const starter = this.getSectionStarter(index);
         const preamble = this.SPECIAL_SECTIONS_PREAMBLE_LEN[index] ?? this.SPECIAL_SECTIONS_PREAMBLE_LEN[this.SPECIAL_SECTIONS_PREAMBLE_LEN.length - 1];
         const block = Uint8Array.from([...new Array(preamble).fill(starter), ...device]);
-        const progress = (done) => this.onProgress?.(index, Math.min(length, Math.max(0, done - preamble)), length);
+        const progress = (done) => {
+            const received = Math.min(length, Math.max(0, done - preamble));
+            this.onProgress?.(index, received, length);
+            if (raw && received && received % 64 === 0) this.log(`3DS raw section ${index}: ${received}/${length}`);
+        };
         let received;
         try {
             const mail = gen === 2 && room === ROOM.TRADE && index === this.getMailSectionId();
@@ -186,7 +201,14 @@ function useVcLink(session, link, gen, room, entered = null) {
             if (out.length < length) out.push(data[at] ?? this.NO_DATA);
         }
         this.onProgress?.(index, length, length);
+        if (raw) this.log(`3DS raw section ${index}: complete`);
         return new Uint8Array(out);
+    };
+    session.readSection = function (index, dataToSend, skipSync = false) {
+        return exchangeSection.call(this, index, dataToSend, skipSync, false);
+    };
+    session.readVcSectionRaw = function (index, dataToSend, skipSync = false) {
+        return exchangeSection.call(this, index, dataToSend, skipSync, true);
     };
 
     return vc;
@@ -451,7 +473,9 @@ export function useVcForBattle(battling, link, gen, { game: entered = null } = {
             }
             while (!this.stopTrade) {
                 this.onStatus?.('Choose an action on the 3DS', 'active');
+                this.log('Waiting for the action selected on the 3DS...');
                 const sent = await game.peek(high);
+                this.log(`3DS selected battle action: 0x${sent.toString(16)}`);
                 if (sent === VcGame.PREAMBLE) {
                     // Back at the table already: the last sync was its first
                     vc.syncsDone = 1;
@@ -468,6 +492,7 @@ export function useVcForBattle(battling, link, gen, { game: entered = null } = {
                 }
                 const [received, valid] = data;
                 if (!valid) this.log('[WARN] Issue detected with the command sent by the other player!');
+                this.log(`Synchronizing 3DS action 0x${sent.toString(16)} with Game Boy action 0x${received.toString(16)}`);
                 await game.syncNybble(high, received & 0x0F);
                 this.log(`3DS action: 0x${sent.toString(16)}; the other player's: 0x${received.toString(16)}`);
                 if (this.isChoiceStop(sent) || this.isChoiceStop(received)) {

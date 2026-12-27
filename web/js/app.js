@@ -26,7 +26,7 @@ import { CancelledError, TradeSession } from './trade/session.js';
 import { POOL_SERVER, PoolClient } from './trade/pool.js';
 import { VcBoard } from '../src/services/VcBoard.js?v=108';
 import { fetch3dsKey, find3dsKey, keyFilesFromDrop } from '../src/services/VcKeyFile.js?v=108';
-import { createVcSide } from './vc/side.js';
+import { createVcSide } from './vc/side.js?v=127';
 
 const $ = (id) => document.getElementById(id);
 

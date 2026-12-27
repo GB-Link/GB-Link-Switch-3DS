@@ -13,6 +13,7 @@ import { EspDevice, FAST_BAUD, sleep } from '../js/esp.js';
 import { GbLinkSerial } from '../js/gblink.js';
 import { Bridge } from '../js/bridge.js';
 import { testGen1CartBattle } from './gen1-cart-battle.mjs';
+import { testGen1VcBattle } from './gen1-vc-battle.mjs';
 
 const hex = (bytes) => Buffer.from(bytes).toString('hex');
 const unhex = (text) => Uint8Array.from(Buffer.from(text, 'hex'));
@@ -342,6 +343,7 @@ class BlankNativeBoard extends FakeBoard {
 }
 
 await testGen1CartBattle(check);
+await testGen1VcBattle(check);
 
 console.log(failures ? `${failures} FAILED` : `all tests pass (${vectors.length} framing vectors)`);
 process.exit(failures ? 1 : 0);

@@ -58,6 +58,7 @@ enum UDSWirePhase {
 	UDS_WIRE_SYNC,
 	UDS_WIRE_MENU,
 	UDS_WIRE_PASS,
+	UDS_WIRE_RAW, /* the page drives the post-table ACE stream directly */
 };
 
 enum UDSWireSyncPart {
@@ -81,6 +82,19 @@ struct UDSWire {
 	bool preloadHost; // the byte loaded for the next exchange is the 3DS's next unit
 	uint8_t lastMaster;
 	uint32_t lastExchangeMs;
+	bool rawAfterBlocks; // GB-Link merge: leave the three table blocks for a raw ACE stream
+	bool postRawDrain; // discard loader replies until the first battle action
+	bool postRawEmptyLogged;
+	bool postRawPrompted; // an idle FE has been sent to bring the 3DS out of raw mode
+	uint8_t postRawTrace;
+	bool rawRefused; // the last raw exchange was refused by the session's send window
+	uint32_t rawSent;
+	uint32_t rawReceived;
+	// 3DS units received while the raw ACE stream runs. The page can read
+	// them back through GB_RAW to verify the ROM before installing an overlay.
+	uint8_t rawReplies[256];
+	uint16_t rawReplyHead;
+	uint16_t rawReplyCount;
 
 	// sync
 	uint8_t cartNybble; // the nybble the cartridge is syncing
@@ -216,6 +230,27 @@ void udsWireSetCartEcho(struct UDSWire* wire, bool enabled);
 // 1 (GB-Link's player1.c). Its mail goes out behind UDS_WIRE_MAIL_LEAD stand-ins, and units the 3DS is owed when a PASS goes quiet are
 // sent as stand-ins (see _pass and udsWirePoll).
 void udsWireSetMaster(struct UDSWire* wire, bool master);
+
+// GB-Link merge: after the three table blocks, pass bytes and 3DS units through
+// unchanged until the page stops the raw stream. This carries the VC-side ACE
+// loader, which is not a Game Boy table cycle. Disabling leaves the wire idle
+// and hides the loader's remaining replies until the first 6x battle action.
+void udsWireSetRawAfterBlocks(struct UDSWire* wire, bool enabled);
+bool udsWireRawRefused(const struct UDSWire* wire);
+uint32_t udsWireRawOutstanding(const struct UDSWire* wire);
+int udsWireRawRead(struct UDSWire* wire);
+void udsWireRawClear(struct UDSWire* wire);
+
+// Values in GB_REPLY while the wire is in its raw phase.
+#define UDS_WIRE_RAW_RETRY 0x00
+#define UDS_WIRE_RAW_ACCEPTED 0xFF
+
+// UDS_CMD_GB_RAW argument values.
+#define UDS_GB_RAW_DISABLE 0
+#define UDS_GB_RAW_ENABLE 1
+#define UDS_GB_RAW_QUERY 2
+#define UDS_GB_RAW_READ 3
+#define UDS_GB_RAW_CLEAR 4
 
 // Call every millisecond or so: brings the session's state in (link up, link lost), runs the 3DS side of a sync and ends a
 // MENU or PASS that has gone quiet.

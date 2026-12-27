@@ -1878,6 +1878,7 @@ static uint8_t stage(void)
     case UDS_WIRE_SYNC: return GBWRAP_SYNC;
     case UDS_WIRE_MENU: return GBWRAP_MENU;
     case UDS_WIRE_PASS: return GBWRAP_DATA;
+    case UDS_WIRE_RAW: return GBWRAP_DATA;
     }
     return GBWRAP_CABLE_DOWN;
 }
@@ -2296,10 +2297,13 @@ static void transfer(const struct request *request)
 {
     uint8_t payload[2] = {UDS_WIRE_IDLE_LINE, 0xFF};
     if (s_active && !s_part.on && s_front == FRONT_XFER && request->length >= 1) { /* GB-Link merge: !s_part.on */
+        const bool raw = s_wire.phase == UDS_WIRE_RAW;
         service();
         payload[0] = udsWirePreload(&s_wire);
         udsWireExchanged(&s_wire, s_now, request->data[0]);
-        payload[1] = (uint8_t)s_wire.phase;
+        payload[1] = raw
+            ? (s_wire.phase == UDS_WIRE_RAW && !udsWireRawRefused(&s_wire) ? UDS_WIRE_RAW_ACCEPTED : UDS_WIRE_RAW_RETRY)
+            : (uint8_t)s_wire.phase;
         ++s_exchanges;
     }
     s_send(UDS_EVT_GB_REPLY, request->seq, payload, sizeof(payload));
@@ -2327,6 +2331,26 @@ static void handle(const struct request *request)
         break;
     case UDS_CMD_GB_PEEK: /* GB-Link merge */
         peek(request);
+        break;
+    case UDS_CMD_GB_RAW: /* GB-Link merge: the VC-side ACE/raw stream */
+        if (s_active && s_front == FRONT_XFER && request->length >= 1) {
+            if (request->data[0] == UDS_GB_RAW_ENABLE) {
+                udsWireSetRawAfterBlocks(&s_wire, true);
+                send_status(request->type, request->seq, ESP_OK);
+            } else if (request->data[0] == UDS_GB_RAW_QUERY) {
+                send_status(request->type, request->seq, (int32_t)udsWireRawOutstanding(&s_wire));
+            } else if (request->data[0] == UDS_GB_RAW_READ) {
+                send_status(request->type, request->seq, udsWireRawRead(&s_wire));
+            } else if (request->data[0] == UDS_GB_RAW_CLEAR) {
+                udsWireRawClear(&s_wire);
+                send_status(request->type, request->seq, ESP_OK);
+            } else {
+                udsWireSetRawAfterBlocks(&s_wire, false);
+                send_status(request->type, request->seq, ESP_OK);
+            }
+        } else {
+            send_status(request->type, request->seq, ESP_ERR_INVALID_STATE);
+        }
         break;
     case UDS_CMD_GB_PICO:
         pico_receive(request);

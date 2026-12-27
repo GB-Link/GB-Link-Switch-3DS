@@ -313,6 +313,7 @@ Type 8 is accepted without a session check and is not acknowledged; type 9 has r
 | `0x12` GB_STOP | host -> device | empty -> STATUS |
 | `0x13` GB_PICO | host -> device | a GB-Link frame, as the GB-Link the board clocks |
 | `0x14` GB_PEEK | host -> device | `range:1 \| flags:1`: a look at the 3DS's next byte -> GB_PEEKED |
+| `0x15` GB_RAW | host -> device | `mode:1`: 0 stop, 1 arm after the three table blocks, 2 query unsent raw bytes, 3 read one 3DS raw reply (or -1), 4 clear raw replies -> STATUS |
 | `0x82` STATUS | device -> host | `request type:1 \| result:4` (signed, LE; 0 is success) |
 | `0x84` LOG | device -> host | text |
 | `0x90` GB_STATE | device -> host | `room:1 \| session:1 \| phase:1 \| generation:1 \| channel:1 \| comm id:4 \| seed:4 \| seeded:1`, when it changes; `comm id` (2.3.1 on, LE) is the joined room's, 0 before; `seed` (2.3.5 on, LE) is the session's battle seed once `seeded` is 1 |
@@ -351,6 +352,27 @@ a stock cartridge without a host-supplied payload cannot, and its Gen 1 battles 
 3DS differ wherever chance decides. The page's stock-cartridge path uses this seed in a
 relocated battle overlay for every catalogued English, French, German, Spanish, Italian and
 Japanese Gen 1 release/revision; Gen 2 games keep their exchanged numbers on the 3DS.
+
+`GB_RAW` is the web client's path for installing that overlay in the Virtual Console game
+instead. Mode 1 keeps the three ordinary Cable Club table blocks, then switches the wire
+to a raw byte stream after the third block. While raw, `GB_REPLY` returns phase `0xFF` when
+the board accepted the host byte or `0x00` when the 3DS send window is full and the same
+byte must be retried. Mode 2 returns the number of accepted host bytes for which the 3DS
+has not yet produced a paired unit. Modes 3 and 4 expose the 3DS's units to the page
+without sending another host byte; the loader uses them to read the running ROM's checksum,
+so Red, Blue and Yellow remain distinct even when the 3DS advertises a shared room ID. Mode 0 stops the raw stream, enters idle, and discards
+the loader's remaining replies so the next `GB_PEEK` can wait for the first battle action.
+While waiting for the loader's first `0xFF`, the page keeps exactly one idle `0xFE` unit
+in flight. Reading raw replies alone does not advance the real 3DS's serial loop, and a
+backlog of idle units would shift the loader's first command after it wakes up.
+The ROM-read command header is then settled before its `0xFD` read preamble is sent. If
+the preamble is already queued when the 3DS moves into `Serial_ExchangeBytes`, its next
+idle serial clock can consume the preamble and leave the read waiting indefinitely.
+After raw mode ends, the first `GB_PEEK` sends one idle prompt so the 3DS can complete its
+next serial exchange; any non-action units are answered with `0xFE` until the first
+`0x60..0x6F` battle action is left for the ordinary battle sync.
+The raw stream carries the Gen 1 Colosseum trigger's universal loader, banked SRAM overlay,
+enemy party, and launcher; the 3DS never receives a modified Virtual Console title.
 
 GB_PEEK lets a host that clocks at its own pace (bit 4) read what the 3DS's player chose
 before it sends anything of its own, as a trade or battle with another player online needs:

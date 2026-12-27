@@ -37,6 +37,42 @@ export class VcConnection {
         return reply;
     }
 
+    /** Raw post-table transfer: returns the 3DS byte and whether the board queued ours. */
+    async exchangeRaw(byte) {
+        return this.board.xfer(byte);
+    }
+
+    async armRaw() {
+        const result = await this.board.raw(1);
+        if (result === 0x106) {
+            throw Object.assign(new Error('The board firmware does not support the VC-side Gen 1 battle payload. Update the board firmware.'), { code: 'raw-unsupported' });
+        }
+        if (result !== 0) throw new Error(`The board could not arm the VC battle payload (error ${result}).`);
+    }
+
+    async rawOutstanding() {
+        return this.board.raw(2);
+    }
+
+    /** One of the 3DS's raw-mode units, or null when none is waiting. */
+    async rawReply() {
+        const value = await this.board.raw(3);
+        if (value === -1) return null;
+        if (value < 0 || value > 0xff) throw new Error(`The board returned an invalid raw reply (${value}).`);
+        return value;
+    }
+
+    /** Discards the loader's replies from the raw stream before a probe. */
+    async clearRawReplies() {
+        const result = await this.board.raw(4);
+        if (result !== 0) throw new Error(`The board could not clear its raw replies (error ${result}).`);
+    }
+
+    async stopRaw() {
+        const result = await this.board.raw(0);
+        if (result !== 0) throw new Error(`The board could not stop the VC battle payload (error ${result}).`);
+    }
+
     /** The 3DS's next unit without a transfer of this end's (VcBoard.peek). */
     peek(high, answer) {
         return this.board.peek(high, answer);

@@ -55,8 +55,8 @@ export const loadTrade = () => Promise.all([
     import('../../src/services/GSCTradingKOR.js?v=108'),
     import('../../src/services/RBYBattling.js?v=108'),
     import('../../src/services/GSCBattling.js?v=108'),
-    import('../../src/services/VcConnection.js?v=108'),
-    import('../../src/services/VcTrading.js?v=108'),
+    import('../../src/services/VcConnection.js?v=109'),
+    import('../../src/services/VcTrading.js?v=110'),
     import('../../src/services/RBYCableClub.js?v=108'),
     import('./cable-club.js'),
 ]).then(([ws, protocol, rbyTrade, gscTrade, gscTradeKor, rbyBattle, gscBattle, connection, vcTrading, rbyCableClub, cableClub]) => ({
@@ -207,6 +207,7 @@ export function createVcSide(host) {
 
     function startError(error) {
         if (error?.code === 'no-key') return 'The board needs the 3DS key from step 1.';
+        if (error?.code === 'raw-unsupported') return 'Update the ESP32 board firmware to use the VC-side Gen 1 battle payload.';
         return `The link to the 3DS did not start: ${host.describe(error)}`;
     }
 
@@ -395,6 +396,8 @@ export function createVcSide(host) {
                 let game = null;
                 let seed = null;
                 let session = room.session ?? null;
+                let vcBattleSupported = false;
+                let gen1VcModule = null;
                 if (gen === 2) {
                     kind = roomKind(room.commId ?? 0);
                     if (!kind) throw new Error(`the 3DS's room (${(room.commId ?? 0).toString(16).padStart(8, '0')}) is not a Trade Center or a Colosseum this page knows`);
@@ -442,12 +445,16 @@ export function createVcSide(host) {
                         if (!adapter.passive) {
                             throw new Error('A Gen 1 battle with a stock cartridge needs GB-Link firmware 3.0 or newer for passive link mode.');
                         }
-                        const found = await roomSeed(board, run);
-                        if (!found) return;
-                        if (!found.ok) {
-                            throw new Error('The ESP32 board cannot tell this page the 3DS session’s battle seed. Update its firmware to 2.3.5 or newer.');
+                        gen1VcModule = await import('../../src/services/Gen1VcBattle.js?v=127');
+                        vcBattleSupported = gen1VcModule.supportsGen1VcBattle(room.commId);
+                        if (!vcBattleSupported) {
+                            const found = await roomSeed(board, run);
+                            if (!found) return;
+                            if (!found.ok) {
+                                throw new Error('The ESP32 board cannot tell this page the 3DS session’s battle seed. Update its firmware to 2.3.5 or newer.');
+                            }
+                            ({ seed, session } = found);
                         }
-                        ({ seed, session } = found);
                     }
                     log(`both consoles entered the ${ROOMS[kind]}`);
                     Object.assign(run, {
@@ -468,22 +475,39 @@ export function createVcSide(host) {
                 const protocol = playerCode(m, connection, ws, { gen, kind, lang, vc: true, log, game });
                 const gbProtocol = playerCode(m, gbLink, gbWs, { gen, kind, lang: gbLanguage(lang), vc: false, log: gbLog, inRoom });
                 if (gen === 1 && kind === 'battle') {
-                    const { Gen1CartBattle } = await import('../../src/services/Gen1CartBattle.js?v=112');
-                    const cartBattle = new Gen1CartBattle({
-                        gbLink,
-                        seed,
-                        session,
-                        language: gbProtocol.language,
-                        entry: 'colosseum',
-                        stopped: () => Boolean(run.stopped),
-                        log: gbLog,
-                        onStatus: (side, view) => {
-                            Object.assign(side === 'gb' ? run.gb : run, view);
-                            renderRun(run.what);
-                        },
-                    });
-                    cartBattle.attach(protocol, gbProtocol);
-                    run.cartBattle = cartBattle;
+                    const setStatus = (side, view) => {
+                        Object.assign(side === 'gb' ? run.gb : run, view);
+                        renderRun(run.what);
+                    };
+                    if (vcBattleSupported) {
+                        const { Gen1VcBattle } = gen1VcModule;
+                        const vcBattle = new Gen1VcBattle({
+                            vcLink: connection,
+                            vcProtocol: protocol,
+                            gbProtocol,
+                            commId: room.commId,
+                            stopped: () => Boolean(run.stopped),
+                            log,
+                            onStatus: setStatus,
+                        });
+                        await vcBattle.arm();
+                        vcBattle.attach();
+                        run.vcBattle = vcBattle;
+                    } else {
+                        const { Gen1CartBattle } = await import('../../src/services/Gen1CartBattle.js?v=112');
+                        const cartBattle = new Gen1CartBattle({
+                            gbLink,
+                            seed,
+                            session,
+                            language: gbProtocol.language,
+                            entry: 'colosseum',
+                            stopped: () => Boolean(run.stopped),
+                            log: gbLog,
+                            onStatus: setStatus,
+                        });
+                        cartBattle.attach(protocol, gbProtocol);
+                        run.cartBattle = cartBattle;
+                    }
                 }
                 const players = [protocol, gbProtocol];
                 Object.assign(run, { players, sockets: [ws, gbWs] });
@@ -496,7 +520,9 @@ export function createVcSide(host) {
                 follow(run, protocol, run, '3DS');
                 follow(run, gbProtocol, run.gb, 'Game Boy');
                 log(gen === 1 && kind === 'battle'
-                    ? 'its Gen 1 battle uses the stock-cartridge RNG payload with the Game Boy on the GB-Link'
+                    ? (vcBattleSupported
+                        ? 'its Gen 1 battle uses the VC-side link RNG payload with the Game Boy on the GB-Link'
+                        : 'its Gen 1 battle uses the stock-cartridge RNG payload with the Game Boy on the GB-Link')
                     : `its ${GAMES[gen]} ${kind === 'battle' ? 'battles' : 'trades'} with the Game Boy on the GB-Link${adapter.passive ? '' : ' (its firmware has no passive mode: both games play Player 2 in battles)'}`);
                 host.render();
                 // The first player to stop ends both; what the other says as it stops is not why
@@ -525,6 +551,7 @@ export function createVcSide(host) {
                 run.wake?.();
                 endTurnWait(run);
                 await run.cartBattle?.stop();
+                await run.vcBattle?.stop();
                 await connection.stop();
                 await run.gbLink?.stop();
                 for (const player of run.players) player.stopVEC2Flood?.();

@@ -21,6 +21,7 @@ export const VC = {
     GB_XFER: 0x11,    // {byte the cartridge clocked out} -> GB_REPLY
     GB_STOP: 0x12,
     GB_PEEK: 0x14,    // {sync range, flags (bit 0: answer any other unit)} -> GB_PEEKED
+    GB_RAW: 0x15,     // {mode: 0 disable, 1 arm after table blocks, 2 query pending} -> STATUS
     STATUS: 0x82,     // {request type, result:s32 LE}
     LOG: 0x84,        // {text}
     GB_STATE: 0x90,   // {room, session (0xFF none), wire phase, generation, channel}
@@ -32,13 +33,17 @@ export const VC = {
 // What GB_PEEK found of the 3DS's next unit (uds-wire.h, enum UDSWirePeek)
 export const PEEK = { LEFT: 0, ANSWERED: 1, WAITING: 2, NONE: 3, BUSY: 4 };
 
+/** GB_RAW modes (uds_wire.h). */
+export const RAW_MODE = { DISABLE: 0, ENABLE: 1, OUTSTANDING: 2, REPLY: 3, CLEAR: 4 };
+
 // SELF_PACED: the page clocks every transfer at its own pace, as a game does (the trade engine, the emulated game)
 export const GB_START_FLAG = { LOG: 0x01, DETECT: 0x04, SELF_PACED: 0x10 };
 
 // The wrapper's states, as GB_STATE reports them (uds-room.h, uds-session.h, uds-wire.h).
 export const ROOM = { SCAN: 0, AUTH: 1, EAPOL: 2, JOINED: 3 };
 export const SESSION = { IDLE: 0, SETUP: 1, JOINED: 2, CLOSED: 3, NONE: 0xFF };
-export const PHASE = { DOWN: 0, ROLE: 1, IDLE: 2, SYNC: 3, MENU: 4, PASS: 5 };
+export const PHASE = { DOWN: 0, ROLE: 1, IDLE: 2, SYNC: 3, MENU: 4, PASS: 5, RAW: 6 };
+export const RAW_REPLY = { RETRY: 0x00, ACCEPTED: 0xff };
 
 const CRC_TABLE = (() => {
     const table = new Uint32Array(256);
