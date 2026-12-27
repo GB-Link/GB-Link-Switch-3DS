@@ -82,6 +82,25 @@ At boot the console shows the adapter's self-test:
 
     LDN_WA adapter on SC 0 SO 2 SI 1 SD 21, self-test passed: mode 3, ...
 
+## Standalone Gen 1 VC battles
+
+When the board runs on its own between a physical Game Boy and a 3DS Virtual Console
+Gen 1 game, `components/vc_adapter/gen1_battle.c` keeps the Game Boy stock. During the
+Colosseum exchange it gives the 3DS the matching language trigger, records the Game Boy's
+shared random list and party, identifies the commercial VC ROM by checksum, and streams
+the matching paged payload from `gen1_payload_data.c` into the 3DS over the board's raw
+UDS transport. The catalogue covers all 19 Japanese and Western VC titles.
+
+Regenerate the embedded catalogue after rebuilding the paged distribution with
+`gen1-vc-battle-sync/payload/build.py --all-vc`:
+
+```sh
+python3 tools/gen_gen1_vc_payload.py /tmp/vc-dist/manifest.json
+```
+
+The `gen1_vc_battle_test.c` host test checks all catalogue entries, trigger substitution,
+party detection, rematch arming, and every emitted loader byte.
+
 ## Building
 
 The build is pinned to ESP-IDF v6.1 (commit `fff9895c82d744c7237be8847347bdd1b07c6643`),

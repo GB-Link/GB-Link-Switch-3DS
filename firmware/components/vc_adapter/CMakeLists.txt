@@ -9,6 +9,7 @@ if(CONFIG_UDS_LINK_PORT)
     set(vc_sources "gbwrap.c" "linkport.c" "radio.c" "keys.c" "diag.c"
         "gbwrap/uds-wire.c" "gbwrap/uds-cable.c" "gbwrap/uds-session.c" "gbwrap/uds-pia.c" "gbwrap/uds-room.c"
         "gbwrap/uds-ccmp.c" "gbwrap/uds-clock.c" "uds_host.c" "board_cable.c" "battle_clock.c" "uds_battle.c" "gen2_trade.c"
+        "gen1_battle.c" "gen1_payload_data.c"
         "player1.c" "ccm_hw.c" "gblink_port.c"
         "latency.c") # diagnostic (to be removed)
 endif()

@@ -4,6 +4,7 @@
        G=components/vc_adapter; cc -std=gnu17 -Wall -I tools/host_stubs -I $G -I $G/gbwrap/include tools/gbwrap_room_test.c \
           $G/gbwrap/uds-room.c $G/gbwrap/uds-session.c $G/gbwrap/uds-wire.c $G/gbwrap/uds-ccmp.c $G/gbwrap/uds-cable.c \
           $G/gbwrap/uds-clock.c $G/gbwrap/uds-pia.c $G/board_cable.c $G/gen2_trade.c $G/battle_clock.c $G/uds_battle.c \
+          $G/gen1_battle.c $G/gen1_payload_data.c \
           $G/latency.c -lcrypto -o build/host-tests/gbwrap_room_test && build/host-tests/gbwrap_room_test
 
    A modelled 3DS beacons its room every 100 ms on its channel and takes a joiner as a retail host does: open authentication,

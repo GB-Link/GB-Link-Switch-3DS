@@ -74,15 +74,13 @@ partner that stops answering.
    on https://pokemon.gblink.io would be, with no server. In Red, Blue and Yellow both consoles
    wait at the Cable Club menu, and either player can choose first. Trade Center follows the
    normal trade path; Colosseum puts both games in the Colosseum and uses its battle table for
-   the synchronized battle. For a supported stock Gen 1 cartridge battle, the page uses the
-   cartridge's own Colosseum battle text routine to enter the language-specific loader,
-   identifies the ROM checksum, and loads the variant's RNG overlay into unused SRAM tails.
-   All catalogued
-   English, French, German, Spanish, Italian and Japanese Red, Blue and Yellow variants are
-   supported. This needs GB-Link firmware 3.0 or newer for passive mode and 2.3.5 or newer for
-   the 3DS session seed. After *Stop* the board goes back to its Switch mode.
-   *Standalone*: no computer is needed. The board, in its Switch mode, hears the 3DS's room
-   and switches to its 3DS mode by itself.
+   the synchronized battle. For a supported Gen 1 VC title, the page leaves the cartridge
+   stock, sends the language's Colosseum trigger to the 3DS, reads the VC ROM checksum, and
+   installs the matching paged payload on the 3DS. All 19 commercial Japanese and Western
+   VC titles are supported. This needs GB-Link firmware 3.0 or newer for passive mode and
+   board firmware 2.5.0 or newer for the raw VC transport. After *Stop* the board goes back
+   to its Switch mode. *Standalone*: no computer is needed; board firmware 2.6.7 runs the
+   same VC-side controller on the board and leaves the physical Game Boy untouched.
 
 **3DS: Play in this browser, Trade from this page, Online** (ESP32 board only)
 

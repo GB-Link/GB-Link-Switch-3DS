@@ -67,7 +67,20 @@ enum UDSWireSyncPart {
 	UDS_WIRE_SYNC_DONE, // the cartridge's loops are over
 };
 
+struct UDSWire;
+/* GB-Link merge: optional local-side hooks used by the standalone Gen 1 VC
+ * payload controller. Wires without a hook retain the original behaviour. */
+struct UDSWireHook {
+	void* context;
+	void (*passByte)(void* context, struct UDSWire* wire, uint32_t nowMs, uint8_t byte);
+	bool (*tableByte)(void* context, struct UDSWire* wire, uint8_t block, uint8_t byte, uint8_t* replacement);
+	void (*exchanged)(void* context, struct UDSWire* wire, uint32_t nowMs, uint8_t masterByte);
+	void (*poll)(void* context, struct UDSWire* wire, uint32_t nowMs);
+	void (*menuDone)(void* context, struct UDSWire* wire);
+};
+
 struct UDSWire {
+	const struct UDSWireHook* hook;
 	struct UDSCable cable; // the unit port, the 3DS side of the sync and the menu echo
 	struct UDSUnitPort inner; // the caller's port; the cable's own counts the units that pass through it
 	unsigned sentUnits; // units sent and received in this session; both streams count from their first unit and are index-paired
@@ -208,6 +221,7 @@ enum UDSWirePeek {
 };
 
 void udsWireInit(struct UDSWire* wire, const struct UDSUnitPort* port);
+void udsWireSetHook(struct UDSWire* wire, const struct UDSWireHook* hook);
 // 2 makes syncs in the 70 and 80 ranges count as syncs too (Gen 2 picks the range by link mode); 1 (the default) only 60.
 // 0: not known (a cartridge behind a GB-Link, whose header nobody can read). The cartridge's first sync tells it: the Cable Club
 // receptionist's is 60 in Gen 1 (pokered cable_club_npc.asm: nybble 0) and 61 in Gen 2 (CheckLinkTimeout_Receptionist sets link
@@ -270,6 +284,7 @@ enum UDSWirePeek udsWirePeek(struct UDSWire* wire, uint8_t high, bool answer, ui
 
 // The master clocked an exchange and `masterByte` arrived. Call udsWirePreload afterwards for the next one.
 void udsWireExchanged(struct UDSWire* wire, uint32_t nowMs, uint8_t masterByte);
+void udsWireExchangedRaw(struct UDSWire* wire, uint32_t nowMs, uint8_t masterByte);
 // GB-Link merge: the exchange about to be given to udsWireExchanged went out with FE, not with the byte udsWirePreload gave (a slave
 // whose reply was not ready in time): it is taken as an exchange the 3DS had no unit for.
 void udsWireNoReply(struct UDSWire* wire);

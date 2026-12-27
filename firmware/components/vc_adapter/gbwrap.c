@@ -23,6 +23,7 @@
 #include "keys.h"
 #include "latency.h" /* diagnostic (to be removed) */
 #include "gblink_port.h" /* GB-Link merge */
+#include "gen1_battle.h" /* GB-Link merge */
 #include "linkport.h"
 #include "player1.h" /* GB-Link merge */
 #include "radio.h"
@@ -127,6 +128,7 @@ struct request {
     uint8_t length;
     uint8_t data[72]; /* GB_START's 37, or a Pico frame (5 + up to 64) */
 };
+static void gen1_battle_update(void);
 /* Requests of the board's own, beside the host's commands (uds_wire.h). */
 #define GBWRAP_REQ_HOST 0xF1 /* a host said HELLO */
 
@@ -1439,6 +1441,7 @@ static void cart_first_player1(uint8_t in, bool taken)
 static void player1_begin(void)
 {
     if (!gblink_port_used()) linkport_answer(-1); /* behind a GB-Link the player-1 task takes the answers over as they are */
+    gen1_battle_update();
     player1_set_ready(true);
     player1_start(&s_wire, cart_first_sync_byte(), s_start_ms);
     s_cf.linked = true;
@@ -1518,6 +1521,20 @@ static void cable_end(const char *why)
 #define HOST_COMM_GEN2_COLOSSEUM 0x00172710u
 #define GEN2_COLOSSEUM 0xD2 /* the room byte (cart_first_trade) */
 #define HOST_FIRST_UNIT 0xEF
+
+/* Standalone Gen 1 battles use the VC-side payload on the 3DS. A page-driven
+ * wrapper and board-to-board cables keep their existing paths. */
+static void gen1_battle_update(void)
+{
+    if (!s_active) return;
+    uint32_t comm_id = 0;
+    if (s_air.have_host) comm_id = s_air.host.comm_id;
+    else if (s_hosting.on) comm_id = HOST_COMM_GEN1;
+    const bool other_board = s_air.have_host && board_address(s_air.host.mac);
+    const bool eligible = s_cf.on && !s_host && s_session_active && !s_board_partner && !other_board &&
+                          udsWireGeneration(&s_wire) == 1;
+    gen1BattleConfigure(&s_wire, eligible, comm_id);
+}
 
 static void hosting_transmit(const uint8_t *frame, size_t size)
 {
@@ -1989,6 +2006,7 @@ static bool service(void)
             cable_end("the other board is gone");
         }
     }
+    if (!player1_running()) gen1_battle_update();
     if (!player1_running()) udsWirePoll(&s_wire, s_now); /* GB-Link merge: the player-1 task polls its own */
     if (s_front == FRONT_PICO) {
         if (s_pico_at == PICO_AT_PORT) {
@@ -2193,6 +2211,7 @@ static int32_t begin_wrapper(const struct gb_game *game, bool host, bool trace, 
                          });
     udsWireSetGeneration(&s_wire, game == &kCartridge ? 0 : game->gen2 ? 2 : 1);
     udsWireSetCartEcho(&s_wire, true); /* a menu the cartridge chose first reaches the 3DS (uds-wire.h) */
+    gen1BattleAttach(&s_wire);          /* standalone VC-side Gen 1 battle payload */
     s_front = pico ? FRONT_PICO : FRONT_XFER;
     s_pico_at = pico ? (uint8_t)at : PICO_AT_HOST;
     memset(&s_pico, 0, sizeof(s_pico));

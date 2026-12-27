@@ -19,6 +19,8 @@ to get a real cartridge trading with a 3DS: `firmware/esp32-uds-bridge/main/` at
 | `board_cable.c`, `board_cable.h` | GB-Link's own: two boards link their cartridges as a cable would |
 | `player1.c`, `player1.h` | GB-Link's own: the cartridge as the first player, clocking the link itself |
 | `gblink_port.c`, `gblink_port.h` | GB-Link's own: the link port of a GB-Link, with the board in its expansion port |
+| `gen1_battle.c`, `gen1_battle.h` | GB-Link's own: standalone Gen 1 battles install the VC-side payload on the 3DS while leaving the Game Boy stock |
+| `gen1_payload_data.c`, `gen1_payload_data.h` | Generated paged VC payloads for all 19 commercial Gen 1 VC titles and the six language triggers |
 
 The board's own start-up, console and mode choice are `common/vc_mode.c`, in place of
 VC-Adapter's `main.c`.
@@ -101,3 +103,6 @@ copied over again with the changes carried across:
   is kept and sent once it is done. A copy of the wire can be run ahead of the cartridge
   (`udsWireCopy`), and the wire told which reply an exchange went out with (`udsWireReply`,
   `udsWireReplied`), for a link port that needs each reply before the byte ahead of it is over.
+  A small optional hook lets the standalone Gen 1 controller replace the Game Boy's party and
+  patch blocks with the language trigger, capture the Game Boy's real table data, and pump
+  the VC loader while physical Game Boy clocks are answered with `FE`.

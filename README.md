@@ -150,9 +150,11 @@ Silver and Crystal on a Game Boy or Game Boy Color with the Virtual Console rele
    the 3DS's room, for a trade or a battle, and the Game Boy plays Player 1. If the 3DS's
    room was not on the air while the Game Boy talked to the receptionist, the Game Boy
    plays Player 2, and in a battle a turn where both Pokémon are equally fast can put the
-   two games out of step. In Red, Blue and Yellow a battle with a 3DS can also differ on
-   the two screens wherever chance decides, because the 3DS draws its random numbers its
-   own way; Gold, Silver and Crystal are not affected.
+   two games out of step. In Red, Blue and Yellow, firmware 2.6.7 keeps the cartridge
+   stock and installs the paged RNG payload on the 3DS instead. The board replaces the
+   Game Boy's party with the language's Colosseum trigger, identifies the 3DS's commercial
+   VC title from its inner ROM, and restores the stock shared-list RNG path. This covers
+   all 19 Japanese and Western VC titles. Gold, Silver and Crystal are not affected.
 
 The board goes back to the Switch by itself when no Game Boy has come to a receptionist
 within two minutes, or a minute after the Game Boy has left the Cable Club. It does not
@@ -313,14 +315,14 @@ its 3DS mode, which takes a few seconds. Then, on the 3DS, talk to the Cable Clu
 receptionist. Through this computer, in Red, Blue and Yellow both games stay at the room menu:
 either player may choose Trade Center or Colosseum first and the other follows. Trade Center
 uses the normal trade path. Colosseum puts both games in the Colosseum; each game then sits at
-the battle table and presses A when prompted, so the stock cartridge receives its ACE
-entrypoint in the Colosseum before the synchronized battle starts. Pick each game's language
-on the page if they differ.
+the battle table and presses A when prompted. For a supported Gen 1 VC title, the page keeps
+the stock cartridge untouched, sends that language's Colosseum trigger to the 3DS, reads the
+VC ROM checksum, and installs the matching paged payload in the 3DS. The same controller runs
+on the board when standalone. Pick each game's language on the page if they differ.
 Trades and battles that the page carries are buffered: when a game first shows a ghost trade, pick
-CANCEL; in a Gen 1 ghost battle, pick any action and then RUN/FLEE. The Game Boy briefly shows
-garbled text from the Colosseum trigger, then clears the screen and displays its localized
-**PLEASE WAIT!** message. The 3DS can open and leave that placeholder battle as soon as it
-reaches the battle table, while the Game Boy prepares the cartridge.
+CANCEL; in a Gen 1 ghost battle, pick any action and then RUN/FLEE. The 3DS briefly receives
+the Colosseum trigger before clearing the screen and installing the payload; the stock Game Boy
+continues into an ordinary battle.
 CANCEL in the trade menu always takes you out
 of it. When the other player cancels, the page says so: pick CANCEL too, then sit at the
 table again to trade.
@@ -330,17 +332,13 @@ Game Boy on a GB-Link with firmware 3.0 or newer, through this computer or onlin
 games play Player 2 (two 3DSs, or a GB-Link with older firmware), a turn where both Pokémon
 are exactly as fast can put the two games out of step.
 
-In Red, Blue and Yellow the 3DS does not use the game's own random numbers in a link
-battle: its Virtual Console supplies them. A game played in this page draws the same
-numbers as the 3DS (board firmware 2.3.5 or newer), so the battle is the same on both
-screens. Through this computer, a supported stock Gen 1 cartridge can also draw the same
-numbers: with GB-Link firmware 3.0 or newer for passive link mode, the page uses the
-Colosseum's own battle text routine for the language trigger, reads the cartridge checksum,
-loads the variant's RNG overlay into unused SRAM tails, and launches the battle. The
-catalogue covers English, French, German,
-Spanish, Italian and Japanese Red, Blue and Yellow releases and revisions; a cartridge not
-launched through this page still differs wherever chance decides. Gold, Silver and Crystal
-are not affected.
+In Red, Blue and Yellow the 3DS's Virtual Console build replaces `BattleRandom` with its
+host generator. For stock-cartridge battles, firmware 2.6.7 standalone and board firmware
+2.5.0 or newer through this computer install the new payload on the 3DS instead and write
+the Game Boy's exchanged ten-byte random list into the VC's stock list. The catalogue
+covers all 19 Japanese and Western Red, Blue, Yellow, and Japanese Green VC titles. Both
+games then use their stock shared-list RNG, so chance decisions match on both screens.
+Gold, Silver and Crystal are not affected.
 
 ## Repository layout
 

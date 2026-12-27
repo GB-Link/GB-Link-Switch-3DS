@@ -242,6 +242,10 @@ void udsWireInit(struct UDSWire* wire, const struct UDSUnitPort* port) {
 	wire->syncHigh = 0x60;
 }
 
+void udsWireSetHook(struct UDSWire* wire, const struct UDSWireHook* hook) {
+	wire->hook = hook;
+}
+
 void udsWireSetGeneration(struct UDSWire* wire, int generation) {
 	wire->gen2 = generation == 2;
 	wire->genDetect = generation == 0;
@@ -399,6 +403,9 @@ static void _menuEnd(struct UDSWire* wire, uint32_t nowMs) { // GB-Link merge: n
 	wire->idleZeroSent = true;
 	wire->outstanding = false;
 	wire->preloadHost = false;
+	if (wire->hook && wire->hook->menuDone) {
+		wire->hook->menuDone(wire->hook->context, wire);
+	}
 }
 
 static void _armEcho(struct UDSWire* wire, uint32_t nowMs) {
@@ -426,7 +433,7 @@ static void _enterMenu(struct UDSWire* wire); // GB-Link merge
 static void _menuByte(struct UDSWire* wire, uint8_t byte);
 static void _battleTurnOver(struct UDSWire* wire); // GB-Link merge
 
-void udsWirePoll(struct UDSWire* wire, uint32_t nowMs) {
+static void _pollRaw(struct UDSWire* wire, uint32_t nowMs) {
 	struct UDSUnitPort* port = &wire->cable.port;
 	_capPoll(wire, nowMs); // GB-Link merge: diagnostic (to be removed)
 	bool ready = port->ready(port->context);
@@ -551,6 +558,13 @@ void udsWirePoll(struct UDSWire* wire, uint32_t nowMs) {
 		wire->preloadHost = false;
 		wire->blockStoring = false;
 		wire->rxHead = wire->rxCount = 0; // what was read for the cartridge and not delivered belongs to this phase
+	}
+}
+
+void udsWirePoll(struct UDSWire* wire, uint32_t nowMs) {
+	_pollRaw(wire, nowMs);
+	if (wire->hook && wire->hook->poll) {
+		wire->hook->poll(wire->hook->context, wire, nowMs);
 	}
 }
 
@@ -787,6 +801,12 @@ static void _alignBlock(struct UDSWire* wire) {
 // bytes lag one exchange (see _alignBlock): its numbers are the ten after its fd, the last in the exchange after its window.
 static void _rnMaster(struct UDSWire* wire, uint8_t byte, bool retry) {
 	struct UDSUnitPort* port = &wire->cable.port;
+	uint8_t replacement;
+	if (!retry && wire->hook && wire->hook->tableByte &&
+	    wire->hook->tableByte(wire->hook->context, wire, wire->blockIndex % UDS_WIRE_BLOCKS, byte, &replacement)) {
+		if (port->queue(port->context, replacement)) ++wire->pending;
+		return;
+	}
 	if (wire->rnSuppress && wire->rnSeenFd && byte != 0xFD) {
 		if (!wire->rnNumbers) {
 			unsigned fill = 0;
@@ -797,6 +817,9 @@ static void _rnMaster(struct UDSWire* wire, uint8_t byte, bool retry) {
 			const unsigned t = wire->rnTarget - UDS_WIRE_RN_AT;
 			_trace(wire, "block 0: the cartridge's list goes from unit %u, the 3DS's started at %u%s", wire->sentUnits, t,
 			       wire->sentUnits > t + 2 * UDS_WIRE_RN_AT ? " (STILL LATE: the 3DS's game does not get the whole list)" : "");
+		}
+		if (wire->hook && wire->hook->tableByte) {
+			(void) wire->hook->tableByte(wire->hook->context, wire, 0, byte, &replacement);
 		}
 		port->queue(port->context, byte);
 		if (++wire->rnNumbers >= UDS_WIRE_RN_NUMBERS) {
@@ -832,8 +855,12 @@ static void _pass(struct UDSWire* wire, uint32_t nowMs, uint8_t byte) {
 	bool storing = wire->blockStoring;
 	bool opening = false;
 	bool answered = false;
+	uint8_t replacement;
 	// (Not in the mail block: there an FE is stored, so every exchange is a real one and sends its unit.)
 	bool retry = !wire->mailMode && wire->outstanding && wire->outstandingByte == byte && !wire->preloadHost && !wire->preloadFill;
+	if (!retry && wire->hook && wire->hook->passByte) {
+		wire->hook->passByte(wire->hook->context, wire, nowMs, byte);
+	}
 	if (wire->preloadHost && wire->rxCount) {
 		uint8_t host = _rxTake(wire);
 		answered = true;
@@ -919,8 +946,13 @@ static void _pass(struct UDSWire* wire, uint32_t nowMs, uint8_t byte) {
 		// The cartridge's own list (fd preamble, then ten numbers, all below fd) is not sent.
 		if (byte == 0xFD) {
 			wire->rnSeenFd = true;
-		} else if (wire->rnSeenFd && ++wire->rnNumbers >= UDS_WIRE_RN_NUMBERS) {
-			wire->rnSuppress = false;
+		} else if (wire->rnSeenFd) {
+			if (wire->hook && wire->hook->tableByte) {
+				(void) wire->hook->tableByte(wire->hook->context, wire, 0, byte, &replacement);
+			}
+			if (++wire->rnNumbers >= UDS_WIRE_RN_NUMBERS) {
+				wire->rnSuppress = false;
+			}
 		}
 		if (_padAllowed(wire)) {
 			port->queue(port->context, 0xFD);
@@ -945,6 +977,13 @@ static void _pass(struct UDSWire* wire, uint32_t nowMs, uint8_t byte) {
 			} else {
 				_trace(wire, "block %u: our data starts at unit %u", wire->blockIndex, wire->sentUnits);
 			}
+			if (wire->hook && wire->hook->tableByte) {
+				uint8_t replacement;
+				if (wire->hook->tableByte(wire->hook->context, wire, wire->blockIndex % UDS_WIRE_BLOCKS,
+				                               sent, &replacement)) {
+					sent = replacement;
+				}
+			}
 			port->queue(port->context, sent);
 			wire->dataAligning = false;
 		}
@@ -962,6 +1001,13 @@ static void _pass(struct UDSWire* wire, uint32_t nowMs, uint8_t byte) {
 			wire->mailLead = true;
 			_trace(wire, "mail: %u stand-ins in front of the cartridge's own run", UDS_WIRE_MAIL_LEAD);
 		}
+		if (storing && !wire->mailMode && wire->hook && wire->hook->tableByte) {
+			uint8_t replacement;
+			if (wire->hook->tableByte(wire->hook->context, wire, wire->blockIndex % UDS_WIRE_BLOCKS,
+			                               byte, &replacement)) {
+				byte = replacement;
+			}
+		}
 		port->queue(port->context, byte);
 	} else if (byte == 0xFD) {
 		// The cartridge waits for a block, sending fd: they are padding, sent only as the 3DS needs them (see _padAllowed).
@@ -969,6 +1015,13 @@ static void _pass(struct UDSWire* wire, uint32_t nowMs, uint8_t byte) {
 			port->queue(port->context, 0xFD);
 		}
 	} else if (!retry) {
+		if (wire->hook && wire->hook->tableByte) {
+			uint8_t replacement;
+			if (wire->hook->tableByte(wire->hook->context, wire, wire->blockIndex % UDS_WIRE_BLOCKS,
+			                               byte, &replacement)) {
+				byte = replacement;
+			}
+		}
 		port->queue(port->context, byte);
 		++wire->pending;
 	}
@@ -1025,7 +1078,7 @@ static void _startSync(struct UDSWire* wire, uint32_t nowMs, uint8_t byte, uint8
 	wire->stale = stale;
 	wire->outstanding = false;
 	wire->preloadHost = false;
-	udsWirePoll(wire, nowMs);
+	_pollRaw(wire, nowMs);
 }
 
 static void _enterMenu(struct UDSWire* wire) {
@@ -1255,12 +1308,13 @@ bool udsWireReplied(struct UDSWire* wire, struct UDSWireReply reply) {
 
 void udsWireCopy(struct UDSWire* to, const struct UDSWire* from, const struct UDSUnitPort* port) {
 	memcpy(to, from, sizeof(*to));
+	to->hook = NULL;
 	to->inner = *port;
 	to->cable.port.context = to;
 	to->cable.port.trace = port->trace ? _countTrace : NULL;
 }
 
-void udsWireExchanged(struct UDSWire* wire, uint32_t nowMs, uint8_t masterByte) {
+void udsWireExchangedRaw(struct UDSWire* wire, uint32_t nowMs, uint8_t masterByte) {
 	if (wire->phase == UDS_WIRE_DOWN) {
 		return;
 	}
@@ -1306,4 +1360,12 @@ void udsWireExchanged(struct UDSWire* wire, uint32_t nowMs, uint8_t masterByte) 
 		break;
 	}
 	wire->lastMaster = masterByte;
+}
+
+void udsWireExchanged(struct UDSWire* wire, uint32_t nowMs, uint8_t masterByte) {
+	if (wire->hook && wire->hook->exchanged) {
+		wire->hook->exchanged(wire->hook->context, wire, nowMs, masterByte);
+	} else {
+		udsWireExchangedRaw(wire, nowMs, masterByte);
+	}
 }
