@@ -15,7 +15,7 @@
  */
 
 import { GEN1_COLOSSEUM_PROFILES, GEN1_UNIVERSAL_LOADER } from './Gen1BattlePayload.js?v=112';
-import { gen1VcProfilesForTitle } from './Gen1VcBattlePayload.js?v=126';
+import { gen1VcProfilesForTitle } from './Gen1VcBattlePayload.js?v=129';
 import { wirePartyForCartridge } from './Gen1CartBattle.js?v=112';
 import { RBYUtils } from './RBYUtils.js?v=108';
 import { sleep } from './Timers.js?v=108';

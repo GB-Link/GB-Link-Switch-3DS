@@ -445,7 +445,7 @@ export function createVcSide(host) {
                         if (!adapter.passive) {
                             throw new Error('A Gen 1 battle with a stock cartridge needs GB-Link firmware 3.0 or newer for passive link mode.');
                         }
-                        gen1VcModule = await import('../../src/services/Gen1VcBattle.js?v=127');
+                        gen1VcModule = await import('../../src/services/Gen1VcBattle.js?v=129');
                         vcBattleSupported = gen1VcModule.supportsGen1VcBattle(room.commId);
                         if (!vcBattleSupported) {
                             const found = await roomSeed(board, run);

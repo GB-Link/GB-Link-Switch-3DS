@@ -11,11 +11,11 @@ import {
     supportsGen1VcBattle,
     VC_ROM_CHECKSUM_ADDRESS,
     VC_ROM_CHECKSUM_LENGTH,
-} from '../src/services/Gen1VcBattle.js?v=127';
+} from '../src/services/Gen1VcBattle.js?v=129';
 import {
     GEN1_VC_BATTLE_PROFILES,
     gen1VcProfilesForTitle,
-} from '../src/services/Gen1VcBattlePayload.js?v=126';
+} from '../src/services/Gen1VcBattlePayload.js?v=129';
 import {
     GEN1_COLOSSEUM_PROFILES,
     GEN1_UNIVERSAL_LOADER,
@@ -205,16 +205,54 @@ class FakeGbProtocol {
 }
 
 export async function testGen1VcBattle(check) {
-    check(supportsGen1VcBattle(0x00171010) && supportsGen1VcBattle(0x00171110)
-        && supportsGen1VcBattle(0x00171210) && supportsGen1VcBattle(0x00170D10)
-        && !supportsGen1VcBattle(0x00171310),
-    'the web client accepts every implemented VC family and leaves others to the cartridge fallback');
+    const expectedProfiles = [
+        ['red_ja', 0x170c, 1, 0xb866],
+        ['green_ja', 0x170d, 1, 0xf547],
+        ['blue_ja', 0x170e, 1, 0xdc36],
+        ['yellow_ja', 0x170f, 1, 0xd984],
+        ['red_en', 0x1710, 2, 0x91e6],
+        ['blue_en', 0x1711, 2, 0x9d0a],
+        ['yellow_en', 0x1712, 2, 0x047c],
+        ['red_de', 0x1713, 5, 0x5cdc],
+        ['blue_de', 0x1714, 5, 0x2ebc],
+        ['yellow_de', 0x1715, 5, 0x66fb],
+        ['red_fr', 0x1716, 3, 0x7afc],
+        ['blue_fr', 0x1717, 3, 0x56a4],
+        ['yellow_fr', 0x1718, 3, 0xb7c1],
+        ['red_es', 0x1719, 7, 0x384a],
+        ['blue_es', 0x171a, 7, 0x14d7],
+        ['yellow_es', 0x171b, 7, 0x5637],
+        ['red_it', 0x171c, 4, 0x89d2],
+        ['blue_it', 0x171d, 4, 0x5e9c],
+        ['yellow_it', 0x171e, 4, 0x4e8f],
+    ];
+    const profiles = Object.values(GEN1_VC_BATTLE_PROFILES);
+    check(profiles.length === expectedProfiles.length
+        && expectedProfiles.every(([id, titleId, languageCode, romChecksum]) => {
+            const profile = GEN1_VC_BATTLE_PROFILES[id];
+            return profile?.titleId === titleId
+                && profile.languageCode === languageCode
+                && profile.romChecksum === romChecksum
+                && profile.layout === 'paged-wram'
+                && profile.overlayRuntime.length > 0
+                && profile.overlayBanks.every((part) => part.bank >= 0 && part.bank < 4
+                    && part.offset >= 0);
+        })
+        && new Set(profiles.map((profile) => profile.romChecksum)).size === expectedProfiles.length,
+    'the generated VC catalogue contains every commercial Gen 1 title and checksum');
+    check(expectedProfiles.every(([, titleId]) => supportsGen1VcBattle((titleId << 8) | 0x10))
+        && !supportsGen1VcBattle(0x00171f10) && !supportsGen1VcBattle(0x00172310),
+    'the web client accepts all six Gen 1 language families and leaves later rooms to the cartridge fallback');
     const english = gen1VcProfilesForTitle(0x00171010);
     check(english.length === 3 && english.map((profile) => profile.id).join(',') === 'red_en,blue_en,yellow_en',
         'the shared English room resolves to Red, Blue, and Yellow candidates for the ROM probe');
+    const japanese = gen1VcProfilesForTitle(0x00170C10);
+    check(japanese.length === 4 && japanese.map((profile) => profile.id).join(',') === 'red_ja,green_ja,blue_ja,yellow_ja',
+        'the shared Japanese room resolves to Red, Green, Blue, and Yellow candidates for the ROM probe');
+    const german = gen1VcProfilesForTitle(0x00171310);
+    check(german.length === 3 && german.map((profile) => profile.id).join(',') === 'red_de,blue_de,yellow_de',
+        'the German room resolves to its three color candidates');
     const yellow = GEN1_VC_BATTLE_PROFILES.yellow_en;
-    check(Object.keys(GEN1_VC_BATTLE_PROFILES).length === 4,
-        'the generated VC catalogue contains the four built profiles');
     check(yellow.romChecksum === 0x047c && yellow.serialEnemyPartyAddress === 0xD892
         && yellow.sharedRngListAddress === 0xD147 && yellow.sharedRngListIndexAddress === 0xCCDE
         && yellow.serialPartyWriteLength === 415
@@ -317,6 +355,23 @@ export async function testGen1VcBattle(check) {
     check(vcGameState.shift === NO_INPUT && statuses.some(([side]) => side === 'vc'),
         'the VC game is left ready for the normal action-sync clock');
 
+    // Every commercial VC title must resolve through its room family, have a
+    // unique inner-ROM checksum, receive the matching language trigger, and
+    // build its own generated paged payload stream.
+    for (const [profileId, titleId] of expectedProfiles) {
+        const candidate = GEN1_VC_BATTLE_PROFILES[profileId];
+        const candidateFamily = gen1VcProfilesForTitle((titleId << 8) | 0x10);
+        const candidateProfileStream = buildVcProfileStream(candidate, gbDecoded, gbRandom);
+        const candidateStream = buildVcLoaderStream(candidate, gbDecoded, null, gbRandom);
+        const candidateTrigger = Uint8Array.from(GEN1_COLOSSEUM_PROFILES[candidate.language].party);
+        RBYUtils.createPatchesData(candidateTrigger, new Uint8Array(197), false);
+        check(candidateFamily.some((profile) => profile.id === profileId
+            && profile.romChecksum === candidate.romChecksum)
+            && candidateTrigger.length > 0
+            && containsSequence(candidateStream, candidateProfileStream) >= 1,
+        `${profileId} resolves from room 0x${titleId.toString(16)} and builds its own VC payload`);
+    }
+
     // An unknown ROM is rejected before either the Game Boy party or an
     // overlay is sent, so a shared room ID can never install the wrong game.
     {
@@ -377,7 +432,10 @@ export async function testGen1VcBattle(check) {
 
     // A Japanese VC title compacts the enemy party in the launch buffer and
     // uses the same raw stream shape.
-    const green = gen1VcProfilesForTitle(0x00170D10)[0];
+    const green = gen1VcProfilesForTitle(0x00170D10)
+        .find((profile) => profile.id === 'green_ja');
+    check(green?.romChecksum === 0xf547,
+        'the Japanese family selects Green by its ROM checksum');
     const jpStream = buildVcLoaderStream(green, gbDecoded, null, gbRandom);
     check(containsSequence(jpStream, Uint8Array.of(FD, 1, 0x12, 0xD8, 355 & 0xFF, 355 >> 8)) > 0
         || containsSequence(jpStream, Uint8Array.of(FD, 1, 0x12, 0xD8, (355 & 0xFF), (355 >> 8))) > 0,
