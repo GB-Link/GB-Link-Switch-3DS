@@ -79,8 +79,9 @@ partner that stops answering.
    installs the matching paged payload on the 3DS. All 19 commercial Japanese and Western
    VC titles are supported. This needs GB-Link firmware 3.0 or newer for passive mode and
    board firmware 2.5.0 or newer for the raw VC transport. After *Stop* the board goes back
-   to its Switch mode. *Standalone*: no computer is needed; board firmware 2.6.7 runs the
-   same VC-side controller on the board and leaves the physical Game Boy untouched.
+   to its Switch mode. *Standalone*: no computer is needed; board firmware 2.6.12 runs the
+   same VC-side controller on the board, supports either player as Player 1, and leaves
+   the physical Game Boy untouched.
 
 **3DS: Play in this browser, Trade from this page, Online** (ESP32 board only)
 

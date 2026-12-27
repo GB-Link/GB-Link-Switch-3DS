@@ -303,7 +303,8 @@ static unsigned ref_read(uint8_t *out, unsigned at, uint16_t address, uint8_t le
 }
 
 static unsigned expected_stream(const Gen1VcProfile *profile, const uint8_t enemy[TEST_PARTY_LENGTH],
-                                uint16_t enemy_length, const uint8_t rng[10], uint8_t *out)
+                                uint16_t enemy_length, const uint8_t *shared_rng, uint8_t shared_rng_length,
+                                bool vc_p1, uint8_t *out)
 {
     unsigned at = 0;
     memcpy(out, blob_at(gen1_payload_resident_loader_offset), gen1_payload_resident_loader_length);
@@ -312,11 +313,12 @@ static unsigned expected_stream(const Gen1VcProfile *profile, const uint8_t enem
     at = ref_read(out, at, 0x014E, 2);
     const uint8_t map = 0xF0;
     at = ref_write(out, at, profile->setup_map_address, &map, 1);
-    at = ref_write(out, at, profile->setup_address, blob_at(profile->setup_offset) + 1,
-                   (uint16_t)(profile->setup_length - 1));
+    at = ref_write(out, at, profile->setup_address,
+                   blob_at(vc_p1 ? profile->setup_p1_offset : profile->setup_offset) + 1,
+                   (uint16_t)((vc_p1 ? profile->setup_p1_length : profile->setup_length) - 1));
     at = ref_exec(out, at, profile->setup_address, GEN1_READ_GAP);
     at = ref_read(out, at, profile->setup_map_address, 1);
-    at = ref_write(out, at, profile->shared_rng_list_address, rng, 10);
+    at = ref_write(out, at, profile->shared_rng_list_address, shared_rng, shared_rng_length);
     at = ref_write(out, at, profile->serial_enemy_party_address, enemy, enemy_length);
     for (unsigned i = 0; i < profile->overlay_bank_count; ++i) {
         const Gen1OverlaySlice *part = &profile->overlay_banks[i];
@@ -374,6 +376,22 @@ static void test_catalogue(void)
         CHECK(profile->page_count > 0 && profile->page_count <= profile->overlay_bank_count, "paged overlay has banks");
         CHECK(profile->setup_length > 1 && profile->launch_length > 1 && profile->exit_length > 1,
               "profile images carry their bootstrap byte");
+        CHECK(profile->setup_p1_length > 1 &&
+                  blob_at(profile->setup_p1_offset) &&
+                  profile->setup_p1_offset + profile->setup_p1_length <= gen1_payload_blob_size,
+              "profile has a complete Player 1 setup image");
+        CHECK(profile->setup_p1_length != profile->setup_length ||
+                  memcmp(blob_at(profile->setup_offset), blob_at(profile->setup_p1_offset),
+                         profile->setup_length) != 0,
+              "Player 1 setup restores a different seat");
+        const uint8_t *setup_p2 = blob_at(profile->setup_offset);
+        const uint8_t *setup_p1 = blob_at(profile->setup_p1_offset);
+        CHECK(setup_p1 && setup_p1[83] == 0x3E && setup_p1[84] == 0x03 && setup_p1[85] == 0xEA &&
+                  setup_p1[93] == 0x3E && setup_p1[94] == 0x01 && setup_p1[95] == 0xEA,
+              "Player 1 setup writes the (3,4) seat and block");
+        CHECK(setup_p2 && setup_p2[83] == 0x3E && setup_p2[84] == 0x06 && setup_p2[85] == 0xEA &&
+                  setup_p2[93] == 0xAF,
+              "Player 2 setup writes the friend's (6,4) seat and block");
     }
     static const struct { uint8_t language; unsigned length; uint32_t hash; } triggers[] = {
         {GEN1_LANGUAGE_EN, 644, 0x36eb74dbu},
@@ -411,11 +429,13 @@ static void test_capture_and_substitution(const char *id, int family, const uint
     uint32_t comm_id = ((uint32_t)profile->title_id << 8) | 0x10u;
     struct sim_wire sim;
     sim_init(&sim, family, comm_id);
+    udsWireSetMaster(&sim.wire, true);
     CHECK(g.stage == GEN1_BATTLE_WAITING && g.trigger != NULL, "%s capture armed", id);
     sim.wire.cartPress = true;
     sim.wire.menuCart = 0xD5;
     kHook.menuDone(NULL, &sim.wire);
     CHECK(sim.wire.rawAfterBlocks, "%s arms raw mode for the table", id);
+    CHECK(!g.vc_p1, "%s uses the Game Boy's shared random list", id);
 
     uint8_t patched[TEST_PARTY_LENGTH], patches[TEST_PATCH_LENGTH], device[TEST_PARTY_LENGTH];
     patch_party(normalized, patched, patches);
@@ -466,13 +486,15 @@ static void test_wire_table_exchange(bool player1)
     sim.wire.cartPress = true;
     sim.wire.menuCart = 0xD5;
     kHook.menuDone(NULL, &sim.wire);
+    CHECK(g.vc_p1 == !player1, "%s: the 3DS is the correct player", player1 ? "P1" : "P2");
     sim.wire.phase = UDS_WIRE_PASS;
     sim.wire.syncDone = true;
     const unsigned table_out = sim.out_at;
 
     const uint8_t random[10] = {0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2A};
     sim_push_n(&sim, GEN1_FD, 8);
-    for (unsigned i = 0; i < 10; ++i) sim_push(&sim, (uint8_t)(0x20 + i));
+    const unsigned vc_rng_count = player1 ? 10 : 9; // the 3DS Player 1 stream ends one number before its party
+    for (unsigned i = 0; i < vc_rng_count; ++i) sim_push(&sim, (uint8_t)(0x20 + i));
     sim_push_n(&sim, GEN1_FD, 6);
     sim_push_bytes(&sim, patched, TEST_PARTY_LENGTH);
     sim_push(&sim, GEN1_FD);
@@ -501,7 +523,20 @@ static void test_wire_table_exchange(bool player1)
               g.patch_at == TEST_PATCH_LENGTH,
           "%s: the complete Game Boy table reaches the VC hook (%u, %u, %u)",
           player1 ? "P1" : "P2", g.rng_at, g.party_at, g.patch_at);
-    CHECK(!memcmp(g.rng_list, random, sizeof(random)), "the real Game Boy random list was captured");
+    if (player1) {
+        CHECK(!memcmp(g.rng_list, random, sizeof(random)), "the real Game Boy random list was captured");
+    } else {
+        bool unused = true;
+        for (unsigned i = 0; i < sizeof(g.rng_list); ++i) {
+            if (g.rng_list[i]) unused = false;
+        }
+        CHECK(unused, "the Game Boy's own Player 2 list is not used as the VC seed");
+        bool vc_list_captured = g.vc_rng_at == 9;
+        for (unsigned i = 0; i < 9; ++i) {
+            if (g.vc_rng_list[i] != (uint8_t)(0x20 + i)) vc_list_captured = false;
+        }
+        CHECK(vc_list_captured, "the list sent by the 3DS Player 1 is captured for setup (%u bytes)", g.vc_rng_at);
+    }
     CHECK(g.raw_party[19] == patched[19] && g.raw_patches[7] == patches[7],
           "%s: the real Game Boy party and patches were captured (%02X/%02X, %02X/%02X)",
           player1 ? "P1" : "P2", g.raw_party[19], patched[19], g.raw_patches[7], patches[7]);
@@ -535,6 +570,86 @@ static void test_wire_table_exchange(bool player1)
           party_sent_before, patch_sent_before);
     CHECK(sim.out_at > table_out && sim.out[sim.out_at - TEST_PATCH_LENGTH] == trigger_patch_byte(0),
           "%s: the tail sent to the 3DS is the language trigger patch block", player1 ? "P1" : "P2");
+}
+
+static void test_board_hosted_menu_echo(void)
+{
+    struct sim_wire sim;
+    sim_init(&sim, UDS_WIRE_FAMILY_INTL, 0x00171010u);
+    udsWireSetMaster(&sim.wire, false);
+    sim.wire.cable.firstUnit = 0xEF;
+
+    /* The board is the Pia host and clocks the Game Boy.  The 3DS's
+     * Start unit is discarded before its game stream begins. */
+    sim_push(&sim, 0x01);
+    ++sim.now;
+    udsWirePoll(&sim.wire, sim.now);
+    CHECK(sim.wire.phase == UDS_WIRE_ROLE && sim.wire.cable.firstUnit == 0xEF &&
+              sim.wire.cable.discardFirst,
+          "board host: the link opens and waits to discard the 3DS Start");
+    ++sim.now;
+    udsWirePoll(&sim.wire, sim.now);
+    CHECK(!sim.wire.cable.discardFirst,
+          "board host: the 3DS Start is discarded before its game stream");
+
+    /* This is the wire's replay of the Game Boy's receptionist sequence. */
+    udsWireExchanged(&sim.wire, sim.now, 0x01);
+    udsWireExchanged(&sim.wire, sim.now, 0x00);
+    udsWireExchanged(&sim.wire, sim.now, 0x60);
+    for (unsigned i = 0; i < UDS_WIRE_LOOP3_ZEROS; ++i) {
+        udsWireExchanged(&sim.wire, sim.now, 0x00);
+    }
+    CHECK(sim.wire.phase == UDS_WIRE_SYNC && sim.wire.syncPart == UDS_WIRE_SYNC_DONE &&
+              !sim.wire.syncDone,
+          "board host: the replayed receptionist sequence waits for the 3DS sync");
+
+    sim_push_n(&sim, 0x60, 12);
+    udsWirePoll(&sim.wire, sim.now);
+    sim.now += UDS_CABLE_SYNC_TAIL_QUIET_MS + 1;
+    udsWirePoll(&sim.wire, sim.now);
+    CHECK(sim.wire.syncDone, "board host: the 3DS sync completes");
+
+    const unsigned menu_out = sim.out_at;
+    udsWireExchanged(&sim.wire, sim.now, 0xD0);
+    for (unsigned i = 0; i + 1 < UDS_WIRE_MENU_AHEAD; ++i) {
+        udsWireExchanged(&sim.wire, sim.now, 0xD1);
+    }
+    CHECK(sim.wire.readDebt == UDS_WIRE_MENU_AHEAD,
+          "board host: the menu fills the send-ahead window (%u owed)", sim.wire.readDebt);
+
+    const unsigned selection_out = sim.out_at;
+    udsWireExchanged(&sim.wire, sim.now, 0xD5);
+    CHECK(sim.wire.readDebt == UDS_WIRE_MENU_AHEAD + 1 &&
+              sim.out_at > selection_out && sim.out[selection_out] == 0xD5,
+          "board host: a Colosseum press still reaches the 3DS with its window full (%u owed, %02X out)",
+          sim.wire.readDebt, sim.out_at > selection_out ? sim.out[selection_out] : 0);
+
+    /* The GB leaves its menu once its local A press is accepted, while a
+     * queued run of the 3DS's unpressed D0 menu units is still arriving.  The
+     * echo has to answer all but the one unit that paid the sent-unit debt;
+     * the following sync must not consume the rest as its own units. */
+    enum { QUEUED_MENU_UNITS = 32 };
+    sim_push_n(&sim, 0xD0, QUEUED_MENU_UNITS);
+    const unsigned echo_out = sim.out_at;
+    udsWireExchanged(&sim.wire, sim.now, 0x60);
+    CHECK(sim.wire.readDebt == 1 && sim.out_at == echo_out + 1 && sim.out[echo_out] == 0xD5,
+          "board host: leaving the menu sends the extra D5 choice (%u owed, %02X out)",
+          sim.wire.readDebt, sim.out_at > echo_out ? sim.out[echo_out] : 0);
+    ++sim.now;
+    udsWirePoll(&sim.wire, sim.now);
+
+    unsigned d5_out = 0;
+    for (unsigned i = menu_out; i < sim.out_at; ++i) {
+        if (sim.out[i] == 0xD5) ++d5_out;
+    }
+    CHECK(sim.wire.cable.echoActive && sim.wire.cable.echoByte == 0xD5 &&
+              sim.wire.cable.echoCount == QUEUED_MENU_UNITS - (UDS_WIRE_MENU_AHEAD + 2) &&
+              d5_out == QUEUED_MENU_UNITS - UDS_WIRE_MENU_AHEAD,
+          "board host: the 3DS's queued menu units are all answered with D5 (%u echoed, %u D5 sent)",
+          sim.wire.cable.echoCount, d5_out);
+    CHECK(sim.wire.cable.syncRecvN == 0,
+          "board host: the following sync does not consume the 3DS's menu units (%u consumed)",
+          sim.wire.cable.syncRecvN);
 }
 
 static void test_raw_boundary_truncation(void)
@@ -615,7 +730,7 @@ static void test_raw_boundary_truncation(void)
 
     uint8_t enemy[TEST_PARTY_LENGTH], expected[SIM_UNITS];
     const uint16_t enemy_length = expected_enemy_party(profile, normalized, enemy);
-    const unsigned expected_length = expected_stream(profile, enemy, enemy_length, random, expected);
+    const unsigned expected_length = expected_stream(profile, enemy, enemy_length, random, sizeof(random), false, expected);
     const unsigned loader_start = sim.out_at;
     sim.ack_pushed = false;
     sim_push(&sim, 0xFF);
@@ -806,24 +921,31 @@ static void test_rematch_and_cancel(void)
           "choosing the Trade Center leaves the normal wire untouched");
 }
 
-static void test_raw_profile(const char *id, const uint8_t normalized[TEST_PARTY_LENGTH])
+static void test_raw_profile(const char *id, const uint8_t normalized[TEST_PARTY_LENGTH], bool game_boy_p1)
 {
+    const char *role = game_boy_p1 ? "GB P1 / VC P2" : "GB P2 / VC P1";
     const Gen1VcProfile *profile = find_profile(id, NULL);
-    CHECK(profile != NULL, "%s exists for the raw payload", id);
+    CHECK(profile != NULL, "%s (%s) exists for the raw payload", id, role);
     if (!profile) return;
     const int family = profile->language == GEN1_LANGUAGE_JA ? UDS_WIRE_FAMILY_JP : UDS_WIRE_FAMILY_INTL;
     uint32_t comm_id = ((uint32_t)profile->title_id << 8) | 0x10u;
     struct sim_wire sim;
     sim_init(&sim, family, comm_id);
+    udsWireSetMaster(&sim.wire, game_boy_p1);
     sim.wire.cartPress = true;
     sim.wire.menuCart = 0xD5;
     kHook.menuDone(NULL, &sim.wire);
+    CHECK(g.vc_p1 == !game_boy_p1, "%s (%s): role selected", id, role);
 
     uint8_t patched[TEST_PARTY_LENGTH], patches[TEST_PATCH_LENGTH], device[TEST_PARTY_LENGTH];
     patch_party(normalized, patched, patches);
     const uint16_t device_length = family == UDS_WIRE_FAMILY_JP ? compact_party(patched, device)
                                                                 : (memcpy(device, patched, TEST_PARTY_LENGTH), TEST_PARTY_LENGTH);
     const uint8_t random[10] = {0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2A};
+    if (g.vc_p1) {
+        kHook.hostByte(NULL, &sim.wire, sim.now, GEN1_FD);
+        for (unsigned i = 0; i < 9; ++i) kHook.hostByte(NULL, &sim.wire, sim.now, random[i]);
+    }
     kHook.passByte(NULL, &sim.wire, sim.now, GEN1_FD);
     for (unsigned i = 0; i < 10; ++i) kHook.passByte(NULL, &sim.wire, sim.now, random[i]);
     for (unsigned i = 0; i < 6; ++i) kHook.passByte(NULL, &sim.wire, sim.now, GEN1_FD);
@@ -839,7 +961,9 @@ static void test_raw_profile(const char *id, const uint8_t normalized[TEST_PARTY
     uint8_t enemy[TEST_PARTY_LENGTH];
     const uint16_t enemy_length = expected_enemy_party(profile, normalized, enemy);
     uint8_t expected[SIM_UNITS];
-    const unsigned expected_length = expected_stream(profile, enemy, enemy_length, random, expected);
+    const uint8_t *shared_rng = g.vc_p1 ? g.vc_rng_list : random;
+    const uint8_t shared_rng_length = g.vc_p1 ? g.vc_rng_at : (uint8_t)sizeof(random);
+    const unsigned expected_length = expected_stream(profile, enemy, enemy_length, shared_rng, shared_rng_length, g.vc_p1, expected);
 
     sim.out_at = 0;
     sim.wire.phase = UDS_WIRE_RAW;
@@ -850,12 +974,16 @@ static void test_raw_profile(const char *id, const uint8_t normalized[TEST_PARTY
     sim_push(&sim, 0xFF);
     for (unsigned pass = 0; pass < 50000 && g.stage != GEN1_BATTLE_DONE && g.stage != GEN1_BATTLE_FAILED; ++pass) {
         const unsigned before = sim.out_at;
+        const bool launching = g.step == STEP_LAUNCH_EXEC;
         ++sim.now;
         udsWireExchanged(&sim.wire, sim.now, GEN1_BATTLE_ACTION);
-        CHECK(sim.out_at == before, "%s keeps physical Game Boy clocks out of the VC raw stream", id);
+        CHECK(sim.out_at == before, "%s (%s) keeps physical clocks out of the VC raw stream", id, role);
         udsWirePoll(&sim.wire, sim.now);
         const unsigned sent = sim.out_at - before;
-        sim_push_n(&sim, GEN1_NO_DATA, sent);
+        /* Executing the launcher transfers control into the battle; the loader
+         * never sends a reply for the final command unit. */
+        const bool launch_complete = launching && g.command_at == g.command_length;
+        sim_push_n(&sim, GEN1_NO_DATA, sent - (launch_complete && sent ? 1u : 0u));
 
         if (g.waiting_write && g.command_at == g.command_length && !g.status_seen && !sim.ack_pushed) {
             sim_push(&sim, 0);
@@ -885,22 +1013,25 @@ static void test_raw_profile(const char *id, const uint8_t normalized[TEST_PARTY
             sim.ack_pushed = false;
         }
     }
-    CHECK(g.stage == GEN1_BATTLE_DONE, "%s reaches the launch (stage %d, step %d)", id, (int)g.stage, (int)g.step);
+    CHECK(g.stage == GEN1_BATTLE_DONE, "%s (%s) reaches the launch (stage %d, step %d)",
+          id, role, (int)g.stage, (int)g.step);
     CHECK(sim.out_at == expected_length && !memcmp(sim.out, expected, expected_length),
-          "%s emits the exact VC loader stream (%u/%u bytes)", id, sim.out_at, expected_length);
+          "%s (%s) emits the exact VC loader stream (%u/%u bytes)",
+          id, role, sim.out_at, expected_length);
     if (sim.out_at == expected_length && memcmp(sim.out, expected, expected_length)) {
         unsigned at = 0;
         while (at < expected_length && sim.out[at] == expected[at]) ++at;
-        CHECK(false, "%s first stream mismatch at %u: %02X/%02X", id, at, sim.out[at], expected[at]);
+            CHECK(false, "%s (%s) first stream mismatch at %u: %02X/%02X",
+                  id, role, at, sim.out[at], expected[at]);
     }
     CHECK(!memcmp(g.raw_party, enemy, enemy_length) && g.enemy_party_length == enemy_length,
-          "%s writes the normalized Game Boy party", id);
+          "%s (%s) writes the normalized Game Boy party", id, role);
 
     sim_push(&sim, GEN1_BATTLE_ACTION);
     ++sim.now;
     udsWirePoll(&sim.wire, sim.now);
     CHECK(!sim.wire.postRawDrain && sim.in_count == 1,
-          "%s leaves the first 3DS battle action for the normal relay", id);
+          "%s (%s) leaves the first 3DS battle action for the normal relay", id, role);
 }
 
 int main(void)
@@ -912,6 +1043,7 @@ int main(void)
     test_capture_and_substitution("green_jp_11", UDS_WIRE_FAMILY_JP, normalized);
     test_wire_table_exchange(false);
     test_wire_table_exchange(true);
+    test_board_hosted_menu_echo();
     test_raw_boundary_truncation();
     test_loader_ready_after_long_intro();
     test_read_phase_waits_for_settle();
@@ -926,7 +1058,10 @@ int main(void)
         "red_es", "blue_es", "yellow_es",
         "red_it", "blue_it", "yellow_it",
     };
-    for (unsigned i = 0; i < sizeof(ids) / sizeof(ids[0]); ++i) test_raw_profile(ids[i], normalized);
+    for (unsigned i = 0; i < sizeof(ids) / sizeof(ids[0]); ++i) {
+        test_raw_profile(ids[i], normalized, true);
+        test_raw_profile(ids[i], normalized, false);
+    }
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

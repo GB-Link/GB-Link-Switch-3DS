@@ -3,8 +3,10 @@
  * Standalone Gen 1 cartridge <-> 3DS VC battle synchronization. The physical
  * Game Boy stays stock. During the Colosseum table exchange the board gives
  * the 3DS the matching language trigger in place of the Game Boy's party,
- * records the Game Boy's real shared RNG list and party, and then installs the
- * paged VC payload over the board's raw UDS transport. Both games finish the
+ * records the Game Boy's real party, and then installs the paged VC payload
+ * over the board's raw UDS transport. The list carried by the peer exchange is
+ * restored after setup: a Game Boy Player 1's list when the VC is Player 2, or
+ * the same VC Player 1 list that reached the Game Boy. Both games finish the
  * table as ordinary battle peers and continue over the normal wire. */
 #include "gen1_battle.h"
 
@@ -72,6 +74,13 @@ enum capture_phase {
     CAPTURE_DONE,
 };
 
+enum vc_rng_capture {
+    VC_RNG_WAIT = 0,
+    VC_RNG_PREAMBLE,
+    VC_RNG_NUMBERS,
+    VC_RNG_DONE,
+};
+
 struct raw_command {
     enum command_kind kind;
     uint8_t bank;
@@ -87,6 +96,7 @@ struct gen1_battle {
     struct UDSWire *wire;
     bool installed;
     bool eligible;
+    bool vc_p1;
     enum gen1_battle_stage stage;
     bool config_reported;
     bool reported_eligible;
@@ -99,6 +109,9 @@ struct gen1_battle {
 
     uint8_t rng_list[GEN1_RNG_LIST_LENGTH];
     uint8_t rng_at;
+    uint8_t vc_rng_list[GEN1_RNG_LIST_LENGTH];
+    uint8_t vc_rng_at;
+    enum vc_rng_capture vc_rng_capture;
     uint8_t raw_party[GEN1_PARTY_LENGTH];
     uint16_t party_at;
     uint8_t raw_patches[GEN1_PATCH_LENGTH];
@@ -212,6 +225,9 @@ static uint8_t trigger_patch_byte(uint16_t at)
 static void reset_capture(void)
 {
     memset(g.rng_list, 0, sizeof(g.rng_list));
+    memset(g.vc_rng_list, 0, sizeof(g.vc_rng_list));
+    g.vc_rng_at = 0;
+    g.vc_rng_capture = VC_RNG_WAIT;
     memset(g.raw_party, 0, sizeof(g.raw_party));
     memset(g.raw_patches, 0, sizeof(g.raw_patches));
     g.rng_at = 0;
@@ -528,8 +544,8 @@ static void begin_command(struct UDSWire *wire)
         g.reply_length = 0;
         kind = CMD_WRITE;
         address = profile->setup_address;
-        data = blob_at(profile->setup_offset) + 1;
-        total = (uint16_t)(profile->setup_length - 1);
+        data = blob_at(g.vc_p1 ? profile->setup_p1_offset : profile->setup_offset) + 1;
+        total = (uint16_t)((g.vc_p1 ? profile->setup_p1_length : profile->setup_length) - 1);
         offset = 0;
         break;
     case STEP_SETUP_EXEC:
@@ -554,8 +570,8 @@ static void begin_command(struct UDSWire *wire)
         g.reply_length = 0;
         kind = CMD_WRITE;
         address = profile->shared_rng_list_address;
-        data = g.rng_list;
-        total = GEN1_RNG_LIST_LENGTH;
+        data = g.vc_p1 ? g.vc_rng_list : g.rng_list;
+        total = g.vc_p1 ? g.vc_rng_at : GEN1_RNG_LIST_LENGTH;
         offset = 0;
         break;
     case STEP_PARTY:
@@ -828,6 +844,15 @@ static void raw_poll(struct UDSWire *wire, uint32_t now_ms)
         ++g.command_at;
     }
     drain_replies(wire);
+    if (g.step == STEP_LAUNCH_EXEC && g.command_at == g.command_length) {
+        /* The launcher jumps into the game and never returns to the loader,
+         * so its final command byte has no reply.  Waiting for one let the
+         * 3DS run the battle intro alone until the phase timeout; complete as
+         * soon as every byte is queued and resume both battle clocks together. */
+        trace(wire, "gen1: launch command sent; entering the battle sync");
+        advance_step(wire);
+        return;
+    }
     if (g.command_at < g.command_length) {
         if (now_ms - g.phase_started_ms >= GEN1_PHASE_WAIT_MS) {
             trace(wire, "gen1: send timeout step %u at $%04X+%u, sent %u/%u, outstanding %u",
@@ -934,13 +959,19 @@ static void start_raw(struct UDSWire *wire, uint32_t now_ms)
         fail_battle("the Game Boy's table data was incomplete");
         return;
     }
+    if (g.vc_p1 && g.vc_rng_at < GEN1_RNG_LIST_LENGTH - 1) {
+        trace(wire, "gen1: incomplete VC Player 1 random list: %u/9", g.vc_rng_at);
+        fail_battle("the VC Player 1 random list did not reach the Game Boy");
+        return;
+    }
     g.stage = GEN1_BATTLE_RAW;
     g.step = STEP_WAIT_LOADER;
     g.loader_started_ms = now_ms;
     g.profile = NULL;
     memset(&g.command, 0, sizeof(g.command));
     g.reply_length = 0;
-    trace(wire, "gen1: table complete; installing the VC-side battle payload");
+    trace(wire, "gen1: table complete; installing the VC-side battle payload (VC P%d)",
+          g.vc_p1 ? 1 : 2);
 }
 
 static void observe_table_byte(void *context, struct UDSWire *wire, uint32_t now_ms, uint8_t byte)
@@ -955,7 +986,10 @@ static void observe_table_byte(void *context, struct UDSWire *wire, uint32_t now
         return;
     case CAPTURE_RANDOM:
         if (byte == GEN1_FD) return;
-        if (g.rng_at < GEN1_RNG_LIST_LENGTH) g.rng_list[g.rng_at++] = byte;
+        if (wire->master && g.rng_at < GEN1_RNG_LIST_LENGTH) {
+            g.rng_list[g.rng_at] = byte;
+        }
+        ++g.rng_at;
         if (g.rng_at == GEN1_RNG_LIST_LENGTH) g.capture_phase = CAPTURE_PARTY;
         return;
     case CAPTURE_PARTY: {
@@ -988,6 +1022,39 @@ static void observe_table_byte(void *context, struct UDSWire *wire, uint32_t now
         if (g.patch_at == GEN1_PATCH_LENGTH) {
             g.capture_phase = CAPTURE_DONE;
         }
+    }
+}
+
+/* The 3DS Player 1 list is what the board forwards to the Game Boy, but the
+ * battle trigger can overwrite the 3DS's local copy before the payload runs.
+ * Record the transmitted numbers so setup can restore the exact shared list. */
+static void observe_host_byte(void *context, struct UDSWire *wire, uint32_t now_ms, uint8_t byte)
+{
+    (void)context;
+    (void)now_ms;
+    if (!g.installed || g.wire != wire || g.stage != GEN1_BATTLE_WAITING || !g.vc_p1 || wire->master ||
+        wire->blockIndex % UDS_WIRE_BLOCKS != 0) {
+        return;
+    }
+    switch (g.vc_rng_capture) {
+    case VC_RNG_WAIT:
+        if (byte == GEN1_FD) g.vc_rng_capture = VC_RNG_PREAMBLE;
+        return;
+    case VC_RNG_PREAMBLE:
+        if (byte == GEN1_FD) return;
+        g.vc_rng_capture = VC_RNG_NUMBERS;
+        /* fall through */
+    case VC_RNG_NUMBERS:
+        if (byte == GEN1_FD || byte == GEN1_NO_DATA) {
+            if (g.vc_rng_at) g.vc_rng_capture = VC_RNG_DONE;
+            return;
+        }
+        if (g.vc_rng_at < GEN1_RNG_LIST_LENGTH) g.vc_rng_list[g.vc_rng_at++] = byte;
+        if (g.vc_rng_at == GEN1_RNG_LIST_LENGTH) g.vc_rng_capture = VC_RNG_DONE;
+        return;
+    case VC_RNG_DONE:
+    default:
+        return;
     }
 }
 
@@ -1071,6 +1138,7 @@ static void hook_menu_done(void *context, struct UDSWire *wire)
           wire->cartPress, g.eligible, colosseum);
     if (colosseum) {
         reset_capture();
+        g.vc_p1 = !wire->master;
         g.stage = GEN1_BATTLE_WAITING;
         udsWireSetRawAfterBlocks(wire, true);
         trace(wire, "gen1: Colosseum selected; preparing the VC-side trigger exchange");
@@ -1117,6 +1185,7 @@ static void hook_poll(void *context, struct UDSWire *wire, uint32_t now_ms)
 
 static const struct UDSWireHook kHook = {
     .passByte = observe_table_byte,
+    .hostByte = observe_host_byte,
     .tableByte = table_byte,
     .exchanged = hook_exchanged,
     .poll = hook_poll,

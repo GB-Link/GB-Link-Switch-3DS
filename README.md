@@ -147,14 +147,13 @@ Silver and Crystal on a Game Boy or Game Boy Color with the Virtual Console rele
 1. Link the Game Boy to the GB-Link and power both.
 2. On the 3DS, open a room in the Cable Club. The board hears it and switches to the 3DS.
 3. On the Game Boy, talk to the Cable Club receptionist and pick a room. The board joins
-   the 3DS's room, for a trade or a battle, and the Game Boy plays Player 1. If the 3DS's
-   room was not on the air while the Game Boy talked to the receptionist, the Game Boy
-   plays Player 2, and in a battle a turn where both Pokémon are equally fast can put the
-   two games out of step. In Red, Blue and Yellow, firmware 2.6.7 keeps the cartridge
-   stock and installs the paged RNG payload on the 3DS instead. The board replaces the
-   Game Boy's party with the language's Colosseum trigger, identifies the 3DS's commercial
-   VC title from its inner ROM, and restores the stock shared-list RNG path. This covers
-   all 19 Japanese and Western VC titles. Gold, Silver and Crystal are not affected.
+   the 3DS's room, for a trade or a battle. For the battle table, the Game Boy plays
+   Player 1 when it heard the 3DS's room and Player 2 otherwise. In Red, Blue and Yellow,
+   firmware 2.6.12 keeps the cartridge stock and installs the paged RNG payload on the 3DS
+   for either role. The board replaces the Game Boy's party with the language's Colosseum
+   trigger, identifies the 3DS's commercial VC title from its inner ROM, and restores the
+   stock shared-list RNG path. This covers all 19 Japanese and Western VC titles. Gold,
+   Silver and Crystal are not affected.
 
 The board goes back to the Switch by itself when no Game Boy has come to a receptionist
 within two minutes, or a minute after the Game Boy has left the Cable Club. It does not
@@ -327,18 +326,20 @@ CANCEL in the trade menu always takes you out
 of it. When the other player cancels, the page says so: pick CANCEL too, then sit at the
 table again to trade.
 
-In battles the 3DS plays Player 2. A game played in this page plays Player 1, and so does a
-Game Boy on a GB-Link with firmware 3.0 or newer, through this computer or online. When both
-games play Player 2 (two 3DSs, or a GB-Link with older firmware), a turn where both Pokémon
-are exactly as fast can put the two games out of step.
+In battles through this computer, the 3DS plays Player 2. A game played in this page plays
+Player 1, and so does a Game Boy on a GB-Link with firmware 3.0 or newer. Standalone Gen 1
+VC battles support either side as Player 1. When both games play Player 2 outside that path
+(two 3DSs, or a GB-Link with older firmware), a turn where both Pokémon are exactly as fast
+can put the two games out of step.
 
 In Red, Blue and Yellow the 3DS's Virtual Console build replaces `BattleRandom` with its
-host generator. For stock-cartridge battles, firmware 2.6.7 standalone and board firmware
-2.5.0 or newer through this computer install the new payload on the 3DS instead and write
-the Game Boy's exchanged ten-byte random list into the VC's stock list. The catalogue
-covers all 19 Japanese and Western Red, Blue, Yellow, and Japanese Green VC titles. Both
-games then use their stock shared-list RNG, so chance decisions match on both screens.
-Gold, Silver and Crystal are not affected.
+host generator. For stock-cartridge battles, firmware 2.6.12 standalone and board firmware
+2.5.0 or newer through this computer install the new payload on the 3DS instead. The
+shared list is restored from the Game Boy when it is Player 1, or from the VC Player 1
+list forwarded to the Game Boy. The catalogue covers all 19 Japanese and Western Red,
+Blue, Yellow, and Japanese Green VC titles. Both games then use their stock shared-list
+RNG, so chance decisions
+match on both screens. Gold, Silver and Crystal are not affected.
 
 ## Repository layout
 

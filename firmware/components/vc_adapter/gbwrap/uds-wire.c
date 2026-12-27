@@ -426,6 +426,12 @@ static void _armEcho(struct UDSWire* wire, uint32_t nowMs) {
 		wire->cable.echoStartMs = wire->cable.echoLastMs = nowMs;
 		wire->cable.echoCount = 0;
 		_trace(wire, "menu: the cartridge chose %02X first; echoing it to the 3DS", wire->menuCart);
+		// Serial_ExchangeLinkMenuSelection exchanges three bytes and keeps the
+		// second and third.  The cartridge's own press can land in the discarded
+		// slot, so send one extra copy to match the page client's extra transfer
+		// and guarantee that the 3DS sees the choice even when it stops its menu.
+		_sendOwed(wire, wire->menuCart);
+		_trace(wire, "menu: sent the extra %02X choice (%u owed)", wire->menuCart, wire->readDebt);
 	}
 }
 
@@ -472,10 +478,18 @@ static void _pollRaw(struct UDSWire* wire, uint32_t nowMs) {
 	}
 
 	uint8_t unused;
+	_payDebt(wire);
 	udsCablePoll(&wire->cable, nowMs, &unused); // drops the 3DS's first unit, runs the echo and flushes what is queued
 	_payDebt(wire);
 	if (wire->echoWanted && wire->readDebt == 0) {
 		_armEcho(wire, nowMs);
+		// A host-first echo has no debt of its own.  Run it now, before a new
+		// sync can consume the 3DS's queued menu units.  A cartridge-first echo
+		// just sent its extra choice through _sendOwed, so the next host unit
+		// pairs with that choice before the remaining units are echoed.
+		if (wire->cable.echoActive && wire->readDebt == 0) {
+			udsCablePoll(&wire->cable, nowMs, &unused);
+		}
 	} else if (wire->echoWanted && nowMs - wire->menuEndMs > UDS_CABLE_ECHO_QUIET_MS) {
 		// GB-Link merge: the 3DS's units that pair with the cartridge's last menu units have not come: its game left the menu
 		// before ours did, and the next units it sends are a new phase's (at the table, a sync and the blocks), which an echo
@@ -863,6 +877,9 @@ static void _pass(struct UDSWire* wire, uint32_t nowMs, uint8_t byte) {
 	}
 	if (wire->preloadHost && wire->rxCount) {
 		uint8_t host = _rxTake(wire);
+		if (wire->hook && wire->hook->hostByte) {
+			wire->hook->hostByte(wire->hook->context, wire, nowMs, host);
+		}
 		answered = true;
 		if (wire->mailMode) {
 			if (host == _mailRun(wire)) {
@@ -1097,17 +1114,26 @@ static void _enterMenu(struct UDSWire* wire) {
 
 static void _menuByte(struct UDSWire* wire, uint8_t byte) {
 	wire->pendingZero = false; // the held 00 was a cycle's stale byte
+	const bool firstPress = (byte & 0x0C) && !wire->cartPress;
 	if (byte & 0x0C) {
 		wire->cartPress = true;
 		wire->menuCart = byte;
 	}
-	if (wire->readDebt >= UDS_WIRE_MENU_AHEAD) {
+	// A selection is one byte, sent as the game leaves the menu. If the normal
+	// send-ahead window is full, the cartridge stops looping after the press, so
+	// this byte cannot afford to be held: the 3DS would only ever see the earlier
+	// D instructions and stay at its link menu. Send the first press one unit past
+	// the window; later menu units still wait for the 3DS to catch up.
+	if (wire->readDebt >= UDS_WIRE_MENU_AHEAD && !firstPress) {
 		_trace(wire, "menu: %02X held, %u units owed", byte, wire->readDebt); // GB-Link merge: diagnostic (to be removed)
 		return; // the 3DS is behind: do not run ahead of its units (the send window is small)
 	}
 	// The cartridge is not shown the 3DS's unit that pairs with this one (it is told the 3DS's selection instead); the unit is
 	// read and dropped as it arrives, and the selection it carries is kept.
 	_sendOwed(wire, byte);
+	if (firstPress) {
+		_trace(wire, "menu: cartridge selection %02X sent (%u owed)", byte, wire->readDebt);
+	}
 }
 
 static void _idle(struct UDSWire* wire, uint32_t nowMs, uint8_t byte) {

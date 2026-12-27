@@ -73,6 +73,7 @@ struct UDSWire;
 struct UDSWireHook {
 	void* context;
 	void (*passByte)(void* context, struct UDSWire* wire, uint32_t nowMs, uint8_t byte);
+	void (*hostByte)(void* context, struct UDSWire* wire, uint32_t nowMs, uint8_t byte);
 	bool (*tableByte)(void* context, struct UDSWire* wire, uint8_t block, uint8_t byte, uint8_t* replacement);
 	void (*exchanged)(void* context, struct UDSWire* wire, uint32_t nowMs, uint8_t masterByte);
 	void (*poll)(void* context, struct UDSWire* wire, uint32_t nowMs);

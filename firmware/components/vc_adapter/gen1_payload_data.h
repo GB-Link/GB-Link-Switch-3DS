@@ -60,6 +60,8 @@ typedef struct {
     uint16_t overlay_runtime_length;
     uint32_t setup_offset;
     uint16_t setup_length;
+    uint32_t setup_p1_offset;
+    uint16_t setup_p1_length;
     uint32_t launch_offset;
     uint16_t launch_length;
     uint32_t exit_offset;

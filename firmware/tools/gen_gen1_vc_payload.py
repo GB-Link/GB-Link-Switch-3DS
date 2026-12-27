@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Generate the standalone VC-side Gen 1 payload catalogue.
 
-The input is the paged Virtual Console distribution produced by
-gen1-vc-battle-sync/payload/build.py --all-vc. The firmware embeds every setup,
-launch, exit, paged overlay, runtime image, and the six language triggers; the
-physical Game Boy is never patched.
+The inputs are the Player 2 and Player 1 paged Virtual Console distributions
+produced by gen1-vc-battle-sync/payload/build.py --all-vc --vc-player 1|2. The
+firmware embeds every setup, launch, exit, paged overlay, runtime image, and the
+six language triggers; the physical Game Boy is never patched.
 """
 
 from __future__ import annotations
@@ -113,11 +113,18 @@ def c_bytes(data: bytes, indent: str = "    ") -> list[str]:
     ]
 
 
-def generate(manifest_path: Path, output: Path) -> None:
+def generate(manifest_path: Path, p1_manifest_path: Path, output: Path) -> None:
     manifest = json.loads(manifest_path.read_text())
     dist = manifest_path.parent
     if manifest.get("format") != 2:
         raise SystemExit("expected payload manifest format 2")
+
+    p1_manifest = json.loads(p1_manifest_path.read_text())
+    p1_dist = p1_manifest_path.parent
+    if p1_manifest.get("format") != 2 or p1_manifest.get("vcPlayer") != 1:
+        raise SystemExit("expected a Player 1 VC payload manifest")
+    if manifest.get("vcPlayer", 2) != 2:
+        raise SystemExit("expected a Player 2 VC payload manifest")
 
     records = list(manifest["variants"].values())
     ids = {record["id"] for record in records}
@@ -125,6 +132,9 @@ def generate(manifest_path: Path, output: Path) -> None:
         missing = ", ".join(sorted(set(VC_TITLES) - ids))
         extra = ", ".join(sorted(ids - set(VC_TITLES)))
         raise SystemExit(f"manifest does not match the 19 VC titles (missing: {missing}; extra: {extra})")
+    p1_records = {record["id"]: record for record in p1_manifest["variants"].values()}
+    if set(p1_records) != ids:
+        raise SystemExit("Player 1 manifest does not match the 19 VC titles")
 
     blob = bytearray()
     images: dict[tuple[str, str], tuple[int, int]] = {}
@@ -150,6 +160,14 @@ def generate(manifest_path: Path, output: Path) -> None:
         for name in ("overlay", "overlayRuntime", "setup", "launch", "exit"):
             data = file_bytes(dist, files, name)
             parts[name] = add(name, data, files[name]["sha256"])
+        p1_record = p1_records[record["id"]]
+        if p1_record["checksum"] != record["checksum"] or p1_record["language"] != record["language"]:
+            raise SystemExit(f"{record['id']}: Player 1 manifest metadata mismatch")
+        for name in ("loader", "overlay", "overlayRuntime", "launch", "exit"):
+            if p1_record["files"][name]["sha256"] != files[name]["sha256"]:
+                raise SystemExit(f"{record['id']}: unexpected role difference in {name}")
+        p1_setup = file_bytes(p1_dist, p1_record["files"], "setup")
+        parts["setup_p1"] = add("setup", p1_setup, p1_record["files"]["setup"]["sha256"])
         if len(record.get("overlayBanks", [])) > 12:
             raise SystemExit(f"{record['id']}: more than 12 overlay slices")
         if record.get("layout") != "paged-wram":
@@ -235,6 +253,8 @@ def generate(manifest_path: Path, output: Path) -> None:
             f"        .overlay_runtime_length = {parts['overlayRuntime'][1]}u,",
             f"        .setup_offset = {parts['setup'][0]}u,",
             f"        .setup_length = {parts['setup'][1]}u,",
+            f"        .setup_p1_offset = {parts['setup_p1'][0]}u,",
+            f"        .setup_p1_length = {parts['setup_p1'][1]}u,",
             f"        .launch_offset = {parts['launch'][0]}u,",
             f"        .launch_length = {parts['launch'][1]}u,",
             f"        .exit_offset = {parts['exit'][0]}u,",
@@ -263,6 +283,7 @@ def generate(manifest_path: Path, output: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("manifest", type=Path)
+    parser.add_argument("--p1-manifest", type=Path, required=True)
     parser.add_argument(
         "-o",
         "--output",
@@ -270,7 +291,7 @@ def main() -> None:
         default=Path(__file__).resolve().parents[1] / "components/vc_adapter/gen1_payload_data.c",
     )
     args = parser.parse_args()
-    generate(args.manifest.resolve(), args.output.resolve())
+    generate(args.manifest.resolve(), args.p1_manifest.resolve(), args.output.resolve())
 
 
 if __name__ == "__main__":
