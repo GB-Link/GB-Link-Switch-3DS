@@ -149,7 +149,7 @@ Silver and Crystal on a Game Boy or Game Boy Color with the Virtual Console rele
 3. On the Game Boy, talk to the Cable Club receptionist and pick a room. The board joins
    the 3DS's room, for a trade or a battle. For the battle table, the Game Boy plays
    Player 1 when it heard the 3DS's room and Player 2 otherwise. In Red, Blue and Yellow,
-   firmware 2.6.15 keeps the cartridge stock and installs the paged RNG payload on the 3DS
+   firmware 2.6.17 keeps the cartridge stock and installs the paged RNG payload on the 3DS
    for either role. The board replaces the Game Boy's party with the language's Colosseum
    trigger, identifies the 3DS's commercial VC title from its inner ROM, and restores the
    stock shared-list RNG path. This covers all 19 Japanese and Western VC titles. Gold,
@@ -327,16 +327,15 @@ of it. When the other player cancels, the page says so: pick CANCEL too, then si
 table again to trade.
 
 In Red, Blue, and Yellow battles through this computer, the UDS room fixes the seats. When
-the 3DS hosts the room, it plays Player 2 and a passive Game Boy plays Player 1. *Host Gen 1
-room on the board* instead makes the board host the room; the 3DS joins it and plays Player 1
-while the Game Boy plays Player 2. Board firmware 2.6.15 or newer supports this mode. In the
-in-page emulator the emulated game still plays Player 1, and stand-alone Gen 1 VC battles
-support either side as Player 1. Online, the 3DS currently plays Player 2. When both games
-play Player 2 (online, or a GB-Link with older firmware when it is hosting), a turn where
-both Pokémon are exactly as fast can put the two games out of step.
+the 3DS hosts the room, as it does from the page's Start button, it plays Player 2 and a
+passive Game Boy plays Player 1. In the in-page emulator the emulated game still plays
+Player 1, and stand-alone Gen 1 VC battles support either side as Player 1. Online, the 3DS
+currently plays Player 2. When both games play Player 2 (online, or a GB-Link with older
+firmware when it is hosting), a turn where both Pokémon are exactly as fast can put the two
+games out of step.
 
 In Red, Blue and Yellow the 3DS's Virtual Console build replaces `BattleRandom` with its
-host generator. For stock-cartridge battles, firmware 2.6.15 standalone and board firmware
+host generator. For stock-cartridge battles, firmware 2.6.17 standalone and board firmware
 2.5.0 or newer through this computer install the new payload on the 3DS instead. The
 shared list is restored from the Game Boy when it is Player 1, or from the VC Player 1
 list forwarded to the Game Boy. The catalogue covers all 19 Japanese and Western Red,

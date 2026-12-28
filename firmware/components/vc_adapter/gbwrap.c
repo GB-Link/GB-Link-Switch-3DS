@@ -2431,6 +2431,23 @@ static void raw_poll(const struct request *request)
     send_status(request->type, request->seq, result);
 }
 
+/* GB_RAW mode 7: pop up to three waiting 3DS replies into one status:
+ * count in the high byte, then the bytes from high to low. */
+static void raw_drain(const struct request *request)
+{
+    uint32_t packed = 0;
+    unsigned count = 0;
+    if (s_active && s_front == FRONT_XFER && s_wire.phase == UDS_WIRE_RAW) {
+        while (count < 3) {
+            const int reply = udsWireRawRead(&s_wire);
+            if (reply < 0) break;
+            packed |= (uint32_t)reply << (16 - count * 8);
+            ++count;
+        }
+    }
+    send_status(request->type, request->seq, (int32_t)((count << 24) | packed));
+}
+
 static void handle(const struct request *request)
 {
     switch (request->type) {
@@ -2459,6 +2476,8 @@ static void handle(const struct request *request)
                 raw_batch(request);
             } else if (request->data[0] == UDS_GB_RAW_POLL) {
                 raw_poll(request);
+            } else if (request->data[0] == UDS_GB_RAW_DRAIN) {
+                raw_drain(request);
             } else {
                 udsWireSetRawAfterBlocks(&s_wire, false);
                 send_status(request->type, request->seq, ESP_OK);

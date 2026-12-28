@@ -22,6 +22,7 @@
 #define GEN1_RNG_LIST_LENGTH 10u
 #define GEN1_JP_PARTY_LENGTH 353u
 #define GEN1_RAW_WINDOW 16u
+#define GEN1_LOADER_WINDOW 1u
 #define GEN1_WRITE_CHUNK 512u
 #define GEN1_GAP 32u
 #define GEN1_READ_GAP 48u
@@ -831,8 +832,13 @@ static void raw_poll(struct UDSWire *wire, uint32_t now_ms)
             fail_battle("the 3DS did not reach the Colosseum ACE loader");
             return;
         }
-        if (udsWireRawOutstanding(wire) == 0) {
+        /* The loader's Serial_ExchangeBytes ignores non-FD bytes before its
+         * preamble. Keep the original single in-flight idle clock here; the
+         * pipelined variant is deliberately left out so hardware timing can be
+         * compared with the one-at-a-time path. */
+        while (udsWireRawOutstanding(wire) < GEN1_LOADER_WINDOW) {
             udsWireExchangedRaw(wire, now_ms, GEN1_NO_DATA);
+            if (udsWireRawRefused(wire)) break;
         }
         return;
     }
@@ -1077,6 +1083,15 @@ static bool table_byte(void *context, struct UDSWire *wire, uint8_t block, uint8
     return true;
 }
 
+static void arm_colosseum_cycle(struct UDSWire *wire, const char *why)
+{
+    reset_capture();
+    g.vc_p1 = !wire->master;
+    g.stage = GEN1_BATTLE_WAITING;
+    udsWireSetRawAfterBlocks(wire, true);
+    trace(wire, "gen1: %s; preparing the VC-side trigger exchange", why);
+}
+
 static bool send_trigger_tail(struct UDSWire *wire, uint32_t now_ms)
 {
     const uint16_t expected_party = wire->family == UDS_WIRE_FAMILY_JP ? GEN1_JP_PARTY_LENGTH : GEN1_PARTY_LENGTH;
@@ -1137,11 +1152,7 @@ static void hook_menu_done(void *context, struct UDSWire *wire)
     trace(wire, "gen1: menu done selection=%02X cartPressed=%d eligible=%d colosseum=%d", selected,
           wire->cartPress, g.eligible, colosseum);
     if (colosseum) {
-        reset_capture();
-        g.vc_p1 = !wire->master;
-        g.stage = GEN1_BATTLE_WAITING;
-        udsWireSetRawAfterBlocks(wire, true);
-        trace(wire, "gen1: Colosseum selected; preparing the VC-side trigger exchange");
+        arm_colosseum_cycle(wire, "Colosseum selected");
     } else if (g.stage == GEN1_BATTLE_WAITING) {
         udsWireSetRawAfterBlocks(wire, false);
         g.stage = GEN1_BATTLE_OFF;
@@ -1151,6 +1162,14 @@ static void hook_menu_done(void *context, struct UDSWire *wire)
 static void hook_exchanged(void *context, struct UDSWire *wire, uint32_t now_ms, uint8_t master_byte)
 {
     (void)context;
+    if (g.stage == GEN1_BATTLE_DONE && !wire->postRawDrain && master_byte == GEN1_FD &&
+        (wire->phase == UDS_WIRE_IDLE || wire->phase == UDS_WIRE_SYNC || wire->phase == UDS_WIRE_PASS)) {
+        /* A rematch in the same room starts the table blocks directly; the
+         * room menu is not visited again. The first block preamble rather
+         * than a 6x battle action marks the new table exchange, so re-arm
+         * capture before its party bytes are passed through. */
+        arm_colosseum_cycle(wire, "rematch table blocks");
+    }
     if (g.stage == GEN1_BATTLE_WAITING && wire->phase == UDS_WIRE_RAW) {
         if (g.capture_phase != CAPTURE_DONE) {
             observe_table_byte(NULL, wire, now_ms, master_byte);
@@ -1174,6 +1193,7 @@ static void hook_poll(void *context, struct UDSWire *wire, uint32_t now_ms)
         (capture_is_complete() || finish_capture_at_raw(wire)) && send_trigger_tail(wire, now_ms)) {
         trace(g.wire, "gen1: trigger delivered; board taking over the VC raw stream");
         start_raw(wire, now_ms);
+        return;
     }
     if (g.stage == GEN1_BATTLE_RAW) {
         raw_poll(wire, now_ms);

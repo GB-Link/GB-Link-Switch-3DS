@@ -805,6 +805,17 @@ static void test_loader_ready_after_long_intro(void)
     CHECK(g.step == STEP_LOADER,
           "the loader ready byte is retained after 180 idle replies (step %d, replies %u)",
           (int)g.step, g.reply_length);
+
+    sim_init(&sim, UDS_WIRE_FAMILY_INTL, 0x00171010u);
+    sim.wire.phase = UDS_WIRE_RAW;
+    g.stage = GEN1_BATTLE_RAW;
+    g.step = STEP_WAIT_LOADER;
+    g.loader_started_ms = sim.now;
+    g.reply_length = 0;
+    udsWirePoll(&sim.wire, ++sim.now);
+    CHECK(udsWireRawOutstanding(&sim.wire) == GEN1_LOADER_WINDOW,
+          "the loader wait keeps one idle FE unit in flight (%u)",
+          udsWireRawOutstanding(&sim.wire));
 }
 
 static void test_read_phase_waits_for_settle(void)
@@ -919,6 +930,37 @@ static void test_rematch_and_cancel(void)
     kHook.menuDone(NULL, &sim.wire);
     CHECK(g.stage == GEN1_BATTLE_OFF && !sim.wire.rawAfterBlocks,
           "choosing the Trade Center leaves the normal wire untouched");
+
+    // After the first battle the games return to the same room. Sitting at
+    // the table again begins with a fresh 6x sync, without another room-menu
+    // choice, so the controller has to re-arm on that sync itself.
+    struct sim_wire again;
+    sim_init(&again, UDS_WIRE_FAMILY_INTL, 0x00171010u);
+    udsWireSetMaster(&again.wire, true);
+    again.wire.phase = UDS_WIRE_IDLE;
+    again.wire.postRawDrain = false;
+    g.stage = GEN1_BATTLE_DONE;
+    g.rng_at = 7;
+    g.party_at = 99;
+
+    kHook.exchanged(NULL, &again.wire, again.now, 0x80);
+    CHECK(g.stage == GEN1_BATTLE_DONE && !again.wire.rawAfterBlocks,
+          "an ordinary battle turn does not re-arm the Colosseum capture");
+
+    sim_init(&again, UDS_WIRE_FAMILY_INTL, 0x00171010u);
+    udsWireSetMaster(&again.wire, true);
+    again.wire.phase = UDS_WIRE_IDLE;
+    again.wire.postRawDrain = false;
+    g.stage = GEN1_BATTLE_DONE;
+    g.rng_at = 7;
+    g.party_at = 99;
+    kHook.exchanged(NULL, &again.wire, again.now, 0x60);
+    CHECK(g.stage == GEN1_BATTLE_DONE && !again.wire.rawAfterBlocks,
+          "a 6x battle action does not re-arm the Colosseum capture");
+    kHook.exchanged(NULL, &again.wire, again.now, 0xFD);
+    CHECK(g.stage == GEN1_BATTLE_WAITING && again.wire.rawAfterBlocks && !g.vc_p1
+              && g.rng_at == 0 && g.party_at == 0,
+          "the next table block preamble re-arms a same-room rematch");
 }
 
 static void test_raw_profile(const char *id, const uint8_t normalized[TEST_PARTY_LENGTH], bool game_boy_p1)

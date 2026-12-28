@@ -365,13 +365,16 @@ loader-wait step: it returns `0x100 | byte` when a 3DS unit is waiting, `0x200` 
 queueing one idle `0xFE`, `0x300` if that write was refused, or the number of unmatched
 host units while they are still in flight. For a non-`0xFF` reply it may queue the next
 single idle unit in the same request, returning `0x400 | byte` (queued) or `0x500 | byte`
-(refused). The loader uses these operations to read the
+(refused). Firmware 2.6.16 adds mode 7, which pops up to three waiting 3DS replies and
+returns their count in the high byte followed by the bytes, allowing the page to drain a
+pipelined loader wait in one request. The loader uses these operations to read the
 running ROM's checksum, so Red, Blue and Yellow remain distinct even when the 3DS
 advertises a shared room ID. Mode 0 stops the raw stream, enters idle, and discards
 the loader's remaining replies so the next `GB_PEEK` can wait for the first battle action.
-While waiting for the loader's first `0xFF`, the page keeps exactly one idle `0xFE` unit
-in flight. Reading raw replies alone does not advance the real 3DS's serial loop, and a
-backlog of idle units would shift the loader's first command after it wakes up.
+The page currently keeps exactly one idle `0xFE` unit in flight while waiting for the
+loader's first `0xFF`. Firmware 2.6.16 and the page retain mode 7 and a bounded-pipeline
+implementation as an option; it is disabled in this build so hardware timing can be
+compared with the original one-at-a-time path.
 The ROM-read command header is then settled before its `0xFD` read preamble is sent. If
 the preamble is already queued when the 3DS moves into `Serial_ExchangeBytes`, its next
 idle serial clock can consume the preamble and leave the read waiting indefinitely.

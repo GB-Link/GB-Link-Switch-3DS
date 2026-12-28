@@ -35,7 +35,7 @@ export const PEEK = { LEFT: 0, ANSWERED: 1, WAITING: 2, NONE: 3, BUSY: 4 };
 
 /** GB_RAW modes (uds_wire.h). */
 export const RAW_MODE = {
-    DISABLE: 0, ENABLE: 1, OUTSTANDING: 2, REPLY: 3, CLEAR: 4, BATCH: 5, POLL: 6,
+    DISABLE: 0, ENABLE: 1, OUTSTANDING: 2, REPLY: 3, CLEAR: 4, BATCH: 5, POLL: 6, DRAIN: 7,
 };
 
 /** UDS_GB_RAW_POLL results. Values below REPLY are the outstanding host-unit count. */

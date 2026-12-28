@@ -12,7 +12,7 @@ import {
     supportsGen1VcBattle,
     VC_ROM_CHECKSUM_ADDRESS,
     VC_ROM_CHECKSUM_LENGTH,
-} from '../src/services/Gen1VcBattle.js?v=132';
+} from '../src/services/Gen1VcBattle.js?v=135';
 import {
     GEN1_VC_BATTLE_PROFILES,
     gen1VcProfilesForTitle,
@@ -69,6 +69,7 @@ class FakeVcLink {
         this.phaseParsed = false;
         this.loaderReadyReplies = [];
         this.loaderPolls = 0;
+        this.loaderPollTotal = 0;
         this.loaderOutstanding = 0;
         this.loaderOutstandingCalls = 0;
         this.maxLoaderOutstanding = 0;
@@ -78,6 +79,7 @@ class FakeVcLink {
         this.atomicPoll = atomicPoll;
         this.batchCalls = 0;
         this.pollCalls = 0;
+        this.drainCalls = 0;
         this.pollStep = 0;
     }
 
@@ -93,8 +95,15 @@ class FakeVcLink {
         // running. Make the ready 0xFF appear only after several idle clocks.
         if (!this.loaderReady && byte === NO_INPUT) {
             this.loaderPolls++;
+            this.loaderPollTotal++;
             this.loaderOutstanding++;
             this.maxLoaderOutstanding = Math.max(this.maxLoaderOutstanding, this.loaderOutstanding);
+            if (this.loaderPolls === 2) this.loaderReadyReplies.push(0x00);
+            if (this.loaderPolls >= 4) {
+                this.loaderReady = true;
+                this.loaderOutstanding = 0;
+                this.loaderReadyReplies.push(0xFF);
+            }
         }
         this.bytes.push(byte);
         this.phaseBytes.push(byte);
@@ -116,7 +125,10 @@ class FakeVcLink {
     async rawPoll() {
         this.pollCalls++;
         if (!this.loaderReady) {
-            if (++this.pollStep % 3 === 0) this.loaderPolls++;
+            if (++this.pollStep % 3 === 0) {
+                this.loaderPolls++;
+                this.loaderPollTotal++;
+            }
             if (this.loaderPolls === 2) {
                 this.loaderOutstanding = 1;
                 return { kind: 'reply-queued', byte: 0x00 };
@@ -137,16 +149,22 @@ class FakeVcLink {
         return reply === null ? { kind: 'waiting', outstanding: 0 } : { kind: 'reply', byte: reply };
     }
 
+    async rawDrain() {
+        this.drainCalls++;
+        const replies = [];
+        while (replies.length < 3) {
+            const reply = await this.rawReply();
+            if (reply === null) break;
+            replies.push(reply);
+        }
+        return Uint8Array.from(replies);
+    }
+
     async rawOutstanding() {
         this.outstandingCalls++;
         if (!this.loaderReady && this.loaderOutstanding && ++this.loaderOutstandingCalls >= 2) {
             this.loaderOutstanding = 0;
             this.loaderOutstandingCalls = 0;
-            if (this.loaderPolls === 2) this.loaderReadyReplies.push(0x00);
-            if (this.loaderPolls === 4) {
-                this.loaderReady = true;
-                this.loaderReadyReplies.push(0xFF);
-            }
         }
         return Math.max(this.outstandingCalls < 3 ? 3 : 0, this.loaderReady ? 0 : this.loaderOutstanding);
     }
@@ -196,7 +214,20 @@ class FakeVcLink {
         }
     }
 
-    async stopRaw() { this.stopped++; }
+    async stopRaw() {
+        this.stopped++;
+        // Disabling raw mode resets the board wire; a rematch starts a fresh loader cycle.
+        this.loaderReadyReplies = [];
+        this.loaderPolls = 0;
+        this.loaderOutstanding = 0;
+        this.loaderOutstandingCalls = 0;
+        this.loaderReady = false;
+        this.pollStep = 0;
+        this.outstandingCalls = 0;
+        this.phaseBytes = [];
+        this.pendingReplies = [];
+        this.phaseParsed = false;
+    }
 }
 
 class FakeVcProtocol {
@@ -333,7 +364,7 @@ export async function testGen1VcBattle(check) {
     const gb = encodedParty(gbDecoded);
     const vcGame = { parts: { 0: new Uint8Array(10).fill(2), 1: vc.wire, 2: vc.patches }, shift: 0x5A };
     const gbGame = { parts: { 0: Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]), 1: gb.wire, 2: gb.patches } };
-    const link = new FakeVcLink(0x047c, { version: '2.6.15', batch: true, atomicPoll: true });
+    const link = new FakeVcLink(0x047c, { version: '2.6.16', batch: true });
     const vcProtocol = new FakeVcProtocol(vcGame);
     const gbProtocol = new FakeGbProtocol(gbGame);
     const vcGameState = { shift: 0x5A, received: 9, lastAt: 0, afterBlocks: true };
@@ -399,9 +430,10 @@ export async function testGen1VcBattle(check) {
         && link.bytes.slice(1, expectedAt).every((byte) => byte === NO_INPUT)
         && link.bytes.length === expectedAt + expectedStream.length,
     'the raw VC link receives the loader, checksum probe, party, Yellow overlay, and launch stream');
-    check(link.loaderPolls >= 4 && link.maxLoaderOutstanding === 1 && link.batchCalls > 0 && link.pollCalls > 0
+    check(link.loaderPollTotal >= 4 && link.maxLoaderOutstanding >= 1
+        && link.maxLoaderOutstanding === 1 && link.batchCalls > 0 && link.pollCalls > 0
         && containsSequence(link.bytes, GEN1_UNIVERSAL_LOADER) === expectedAt,
-        'the batched raw path flushes the pending byte and polls the loader without changing the stream');
+        'the one-at-a-time loader wait flushes the pending byte without changing the stream');
     check(containsSequence(link.bytes, Uint8Array.of(FD, 0, 0x0A, 0, 0, 0)) > 0
         && containsSequence(link.bytes, profileBank(yellow, 0)) > 0,
     'the stream selects each SRAM bank before writing its overlay slice');
@@ -412,6 +444,25 @@ export async function testGen1VcBattle(check) {
         'each padded loader phase is acknowledged and raw mode is stopped afterwards');
     check(vcGameState.shift === NO_INPUT && statuses.some(([side]) => side === 'vc'),
         'the VC game is left ready for the normal action-sync clock');
+
+    // Remaining in the Colosseum and sitting down again starts another real
+    // table exchange. It must re-arm the board, run a fresh loader cycle, and
+    // not reuse the first battle's resolved exchange.
+    vcGameState.shift = 0x6B;
+    await Promise.all([vcProtocol.sitToTable(), gbProtocol.sitToTable()]);
+    const [fromVc2, fromGb2] = await Promise.all([
+        vcProtocol.bufferedBattle(), gbProtocol.bufferedBattle(),
+    ]);
+    check(fromVc2 && fromGb2 && link.armed === 2 && link.stopped === 2
+        && link.loaderPollTotal >= 8 && link.maxLoaderOutstanding === 1,
+        'a same-room rematch re-arms raw mode and installs a second VC payload');
+    check(vcProtocol.calls.length === 6 && gbProtocol.calls.length === 6,
+        'the second battle exchanges all three table sections again on both sides');
+    const secondBase = expectedAt + expectedStream.length;
+    const secondAt = containsSequence(link.bytes.slice(secondBase), expectedStream);
+    check(link.bytes[secondBase] === 0x6B && secondAt >= 1
+        && link.bytes.slice(secondBase + 1, secondBase + secondAt).every((byte) => byte === NO_INPUT),
+    'the second battle sends the complete VC loader and payload stream again');
 
     // Player 1 is the mirror image: capture the VC's own random list first,
     // seed the active Game Boy P2, and install the Player 1 return-seat setup.
@@ -480,6 +531,16 @@ export async function testGen1VcBattle(check) {
         'the VC Player 1 stream installs the Player 1 return-seat payload and shared VC list');
         check(p1State.shift === NO_INPUT && p1Link.stopped === 1,
             'the VC Player 1 setup leaves the game ready for action sync');
+
+        p1State.shift = 0x78;
+        await Promise.all([p1VcProtocol.sitToTable(), p1GbProtocol.sitToTable()]);
+        const [p1FromVc2, p1FromGb2] = await Promise.all([
+            p1VcProtocol.bufferedBattle(), p1GbProtocol.bufferedBattle(),
+        ]);
+        const firstP1At = containsSequence(p1Link.bytes, expectedP1);
+        check(p1FromVc2 && p1FromGb2 && firstP1At >= 0 && p1Link.armed === 2 && p1Link.stopped === 2
+            && containsSequence(p1Link.bytes.slice(firstP1At + expectedP1.length), expectedP1) >= 0,
+        'a same-room rematch also re-installs the VC Player 1 payload');
     }
 
     // Every commercial VC title must resolve through its room family, have a

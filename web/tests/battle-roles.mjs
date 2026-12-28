@@ -4,9 +4,9 @@
 import { GSCBattling } from '../src/services/GSCBattling.js?v=109';
 import { RBYBattling } from '../src/services/RBYBattling.js?v=109';
 import { useVcForBattle } from '../src/services/VcTrading.js?v=111';
-import { VcConnection } from '../src/services/VcConnection.js?v=111';
+import { VcConnection } from '../src/services/VcConnection.js?v=112';
 import { VcBoard } from '../src/services/VcBoard.js?v=110';
-import { GB_START_FLAG, VC, ROOM, SESSION, PHASE } from '../src/services/VcWire.js?v=110';
+import { GB_START_FLAG, VC, ROOM, SESSION, PHASE } from '../src/services/VcWire.js?v=111';
 import { enterRbyCableClub } from '../src/services/RBYCableClub.js?v=109';
 
 const emptyWs = () => ({
@@ -183,6 +183,7 @@ export async function testBattleRoles(check) {
                     const poll = calls.filter((call) => call.mode === 6).length;
                     return poll === 1 ? 0x1FF : poll === 2 ? 0x200 : 0x455;
                 }
+                if (mode === 7) return 0x03010203;
                 return 0;
             },
         });
@@ -192,9 +193,11 @@ export async function testBattleRoles(check) {
         const reply = await connection.rawPoll();
         const queued = await connection.rawPoll();
         const replyQueued = await connection.rawPoll();
+        const drained = await connection.rawDrain();
         check(reply.kind === 'reply' && reply.byte === 0xFF
             && queued.kind === 'queued' && replyQueued.kind === 'reply-queued'
-            && replyQueued.byte === 0x55 && calls[1].mode === 6,
+            && replyQueued.byte === 0x55 && calls[1].mode === 6
+            && drained.join() === '1,2,3',
         'VcConnection decodes atomic loader replies, queued idle, and a combined reply plus queue');
     }
 }

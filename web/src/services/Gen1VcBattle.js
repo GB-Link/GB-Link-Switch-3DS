@@ -26,6 +26,10 @@ const FD = 0xfd;
 const NO_INPUT = 0xfe;
 const RAW_ACCEPTED = 0xff;
 const RAW_WINDOW = 16;
+// Keep one idle unit in flight while waiting for the loader. The VC serial
+// preamble can skip FE units, but a single clock preserves the original
+// hardware-validated pacing used by the loader handshake.
+const RAW_LOADER_WINDOW = 1;
 const RAW_LOADER_POLL_MS = 2;
 const RAW_PHASE_SETTLE_MS = 25;
 const RAW_REPLY_TIMEOUT_MS = 2000;
@@ -38,6 +42,7 @@ const RAW_PHASE_GAP = 32;
 const LANGUAGE_KEYS = { 1: 'ja', 2: 'en', 3: 'fr', 4: 'it', 5: 'de', 7: 'es' };
 const RAW_FIRMWARE = '2.5.0';
 const RAW_BATCH_FIRMWARE = '2.6.15';
+const RAW_PIPELINE_FIRMWARE = '2.6.16';
 export const VC_ROM_CHECKSUM_ADDRESS = 0x014e;
 export const VC_ROM_CHECKSUM_LENGTH = 2;
 
@@ -293,6 +298,7 @@ export class Gen1VcBattle {
         this.rawOpen = false;
         this.rawBatch = false;
         this.rawPoll = false;
+        this.rawDrain = false;
         this.exchangePromise = null;
         this.vcReady = false;
         this.gbReady = false;
@@ -325,6 +331,9 @@ export class Gen1VcBattle {
             && this.vcLink.exchangeRawBatch && this.vcLink.rawOutstanding);
         this.rawPoll = Boolean(version && firmwareAtLeast(version, RAW_BATCH_FIRMWARE)
             && this.vcLink.rawPoll);
+        this.rawDrain = Boolean(RAW_LOADER_WINDOW > 1 && version
+            && firmwareAtLeast(version, RAW_PIPELINE_FIRMWARE)
+            && this.rawBatch && this.vcLink.rawDrain);
         await this.vcLink.armRaw();
         this.rawArmed = true;
     }
@@ -378,10 +387,22 @@ export class Gen1VcBattle {
 
     async _exchange() {
         if (!this.exchangePromise) {
-            this.exchangePromise = this._run().catch((error) => {
-                this.exchangePromise = null;
-                throw error;
-            });
+            const exchange = (async () => {
+                // The board leaves raw mode once a payload is installed. A
+                // second battle in the same Colosseum room must arm it again
+                // before the fresh table blocks finish, and each battle gets
+                // its own loader/capture cycle.
+                if (!this.rawArmed) await this.arm();
+                return this._run();
+            })();
+            this.exchangePromise = exchange;
+            const finish = () => {
+                if (this.exchangePromise === exchange) this.exchangePromise = null;
+                // The next sit-to-table needs its own cross-side ready gate.
+                this.vcReady = false;
+                this.gbReady = false;
+            };
+            exchange.then(finish, finish);
         }
         return this.exchangePromise;
     }
@@ -685,6 +706,43 @@ export class Gen1VcBattle {
         let outstanding = 0;
         let lastReport = startedAt;
         this.log('3DS VC loader: clocking idle raw units while the battle intro runs');
+        if (this.rawDrain) {
+            const idleBatch = new Uint8Array(RAW_LOADER_WINDOW).fill(NO_INPUT);
+            this._rawWaitAt = null;
+            while (Date.now() < deadline) {
+                if (this._stopped()) throw Object.assign(new Error('Gen 1 battle stopped'), { isStop: true });
+
+                // Drain first so a queued run of idle clocks cannot overflow
+                // the board's reply ring while the 3DS is moving into the
+                // loader. The loader's first Serial_ExchangeBytes ignores
+                // non-FD units, so a bounded prefetch of FE is safe.
+                const replies = await this.vcLink.rawDrain();
+                const readyAt = replies.indexOf(0xFF);
+                if (readyAt >= 0) {
+                    this.log(`3DS VC loader is waiting for its first transfer after ${polls} idle poll${polls === 1 ? '' : 's'}`);
+                    return;
+                }
+                if (replies.length) continue;
+
+                const accepted = await this.vcLink.exchangeRawBatch(idleBatch);
+                if (accepted > 0) {
+                    this.rawOpen = true;
+                    polls += accepted;
+                } else if (!this.rawOpen) {
+                    this._rawWaitAt ??= Date.now();
+                    if (Date.now() - this._rawWaitAt > 5000) {
+                        throw new Error('The board did not enter the post-table VC payload mode.');
+                    }
+                }
+                if (Date.now() - lastReport >= 5000) {
+                    lastReport = Date.now();
+                    outstanding = await this.vcLink.rawOutstanding();
+                    this.log(`3DS VC loader is still loading (${polls} idle polls, ${outstanding} outstanding)`);
+                }
+                if (accepted === 0) await sleep(1);
+            }
+            throw new Error(`The 3DS did not reach the Colosseum ACE loader after ${polls} idle polls. No VC overlay was installed.`);
+        }
         const loaderReady = async () => {
             for (;;) {
                 const byte = await this.vcLink.rawReply();
@@ -723,9 +781,7 @@ export class Gen1VcBattle {
             if (await loaderReady()) return;
 
             outstanding = await this.vcLink.rawOutstanding();
-            // Keep exactly one idle clock in flight. The loader can wake up
-            // between two RPCs; queued FE units left behind would be consumed
-            // before the loader and shift its first command out of alignment.
+            // Firmware before 2.6.16 uses the one-at-a-time compatibility path.
             if (outstanding === 0) {
                 // The reply can arrive between the outstanding query and the
                 // next transfer. Take it before queuing anything else.

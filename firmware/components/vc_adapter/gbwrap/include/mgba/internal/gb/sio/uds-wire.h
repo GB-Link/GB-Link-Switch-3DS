@@ -269,6 +269,7 @@ void udsWireRawClear(struct UDSWire* wire);
 #define UDS_GB_RAW_CLEAR 4
 #define UDS_GB_RAW_BATCH 5
 #define UDS_GB_RAW_POLL 6
+#define UDS_GB_RAW_DRAIN 7
 #define UDS_GB_RAW_NO_INPUT 0xFE
 #define UDS_GB_RAW_BATCH_MAX 16
 /* Raw traffic is independent of the ordinary cable's smaller send window.

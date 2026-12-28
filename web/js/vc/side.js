@@ -4,7 +4,7 @@
 // tools/sync-pokemon-web.sh) does the rest, with that page's servers or, for the Game Boy, a room in this page (room.js).
 
 import { SettingsManager } from '../../src/services/SettingsManager.js?v=108';
-import { ROOM } from '../../src/services/VcWire.js?v=110';
+import { ROOM } from '../../src/services/VcWire.js?v=111';
 import { GbLinkTradeConnection } from './gblink-connection.js';
 import { joinRoom } from './room.js';
 
@@ -64,7 +64,7 @@ export const loadTrade = () => Promise.all([
     import('../../src/services/GSCTradingKOR.js?v=108'),
     import('../../src/services/RBYBattling.js?v=109'),
     import('../../src/services/GSCBattling.js?v=109'),
-    import('../../src/services/VcConnection.js?v=111'),
+    import('../../src/services/VcConnection.js?v=112'),
     import('../../src/services/VcTrading.js?v=111'),
     import('../../src/services/RBYCableClub.js?v=109'),
     import('./cable-club.js?v=130'),
@@ -483,7 +483,7 @@ export function createVcSide(host) {
                         if (!hostedByBoard && !adapter.passive) {
                             throw new Error('A 3DS-hosted Gen 1 battle needs the Game Boy as Player 1, with GB-Link firmware 3.0 or newer for passive link mode.');
                         }
-                        gen1VcModule = await import('../../src/services/Gen1VcBattle.js?v=132');
+                        gen1VcModule = await import('../../src/services/Gen1VcBattle.js?v=135');
                         vcBattleSupported = gen1VcModule.supportsGen1VcBattle(room.commId);
                         if (!vcBattleSupported) {
                             if (!adapter.passive) {
@@ -1148,10 +1148,6 @@ export function createVcSide(host) {
         else if (run || s.starting === what) $('vc-gb-dot').className = dot;
         $(`vc-${what}-start`).hidden = Boolean(run);
         $(`vc-${what}-start`).disabled = Boolean(blocker) || busy();
-        if (what === 'computer') {
-            $('vc-computer-host').hidden = Boolean(run);
-            $('vc-computer-host').disabled = Boolean(blocker) || busy();
-        }
         $(`vc-${what}-stop`).hidden = !run;
         const note = s.notes[what];
         if (run) host.setLine(`vc-${what}-status`, runStatus(run).text, runStatus(run).tone);
@@ -1212,7 +1208,6 @@ export function createVcSide(host) {
             $(`${prefix}-start`).addEventListener('click', () => (prefix === 'vc-computer' ? startComputer() : startRun(prefix.slice(3))));
             $(`${prefix}-stop`).addEventListener('click', () => stopRun());
         }
-        $('vc-computer-host').addEventListener('click', () => startComputer(true));
         $('vc-computer-gb-language').addEventListener('change', (event) => { host.remember(GB_LANGUAGE_STORE, event.target.value); render(); });
         $('vc-online-kind').addEventListener('click', (event) => {
             const kind = event.target.closest('[data-kind]')?.dataset.kind;

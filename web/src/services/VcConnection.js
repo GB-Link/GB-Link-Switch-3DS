@@ -6,7 +6,7 @@
  */
 
 // The board takes a game's generation from its title (the cartridge header's): any Gen 1 or Gen 2 Virtual Console game links
-import { RAW_MODE, RAW_POLL } from './VcWire.js?v=110';
+import { RAW_MODE, RAW_POLL } from './VcWire.js?v=111';
 
 const TITLES = { 1: 'POKEMON RED', 2: 'POKEMON_GLD' };
 
@@ -91,6 +91,18 @@ export class VcConnection {
             return { kind: 'reply-refused', byte: value - RAW_POLL.REPLY_REFUSED };
         }
         return { kind: 'waiting', outstanding: value };
+    }
+
+    /** Pops up to three of the 3DS's raw replies in one wrapper request. */
+    async rawDrain() {
+        const value = await this.board.raw(RAW_MODE.DRAIN);
+        if (!Number.isInteger(value) || value < 0 || value > 0x03ffffff) {
+            throw new Error(`The board returned an invalid raw drain result (${value}).`);
+        }
+        const count = value >>> 24;
+        const replies = new Uint8Array(count);
+        for (let i = 0; i < count; i++) replies[i] = (value >>> (16 - i * 8)) & 0xff;
+        return replies;
     }
 
     async armRaw() {
