@@ -359,8 +359,15 @@ to a raw byte stream after the third block. While raw, `GB_REPLY` returns phase 
 the board accepted the host byte or `0x00` when the 3DS send window is full and the same
 byte must be retried. Mode 2 returns the number of accepted host bytes for which the 3DS
 has not yet produced a paired unit. Modes 3 and 4 expose the 3DS's units to the page
-without sending another host byte; the loader uses them to read the running ROM's checksum,
-so Red, Blue and Yellow remain distinct even when the 3DS advertises a shared room ID. Mode 0 stops the raw stream, enters idle, and discards
+without sending another host byte. Firmware 2.6.15 adds mode 5 `{5, bytes...}` to queue up
+to 16 bytes in one request and return the accepted count, and mode 6 to perform one atomic
+loader-wait step: it returns `0x100 | byte` when a 3DS unit is waiting, `0x200` after
+queueing one idle `0xFE`, `0x300` if that write was refused, or the number of unmatched
+host units while they are still in flight. For a non-`0xFF` reply it may queue the next
+single idle unit in the same request, returning `0x400 | byte` (queued) or `0x500 | byte`
+(refused). The loader uses these operations to read the
+running ROM's checksum, so Red, Blue and Yellow remain distinct even when the 3DS
+advertises a shared room ID. Mode 0 stops the raw stream, enters idle, and discards
 the loader's remaining replies so the next `GB_PEEK` can wait for the first battle action.
 While waiting for the loader's first `0xFF`, the page keeps exactly one idle `0xFE` unit
 in flight. Reading raw replies alone does not advance the real 3DS's serial loop, and a

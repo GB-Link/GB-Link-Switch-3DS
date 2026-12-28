@@ -6,6 +6,8 @@
  */
 
 // The board takes a game's generation from its title (the cartridge header's): any Gen 1 or Gen 2 Virtual Console game links
+import { RAW_MODE, RAW_POLL } from './VcWire.js?v=110';
+
 const TITLES = { 1: 'POKEMON RED', 2: 'POKEMON_GLD' };
 
 export class VcConnection {
@@ -60,6 +62,35 @@ export class VcConnection {
     /** Raw post-table transfer: returns the 3DS byte and whether the board queued ours. */
     async exchangeRaw(byte) {
         return this.board.xfer(byte);
+    }
+
+    /** Queues a bounded raw batch; resolves with the number the board accepted. */
+    async exchangeRawBatch(bytes) {
+        const value = await this.board.raw(RAW_MODE.BATCH, bytes);
+        if (!Number.isInteger(value) || value < 0 || value > bytes.length) {
+            throw new Error(`The board returned an invalid raw batch count (${value}).`);
+        }
+        return value;
+    }
+
+    /** One atomic loader-wait step: a 3DS reply, a queued idle unit, or the pending count. */
+    async rawPoll() {
+        const value = await this.board.raw(RAW_MODE.POLL);
+        if (!Number.isInteger(value) || value < 0) {
+            throw new Error(`The board returned an invalid raw poll result (${value}).`);
+        }
+        if (value >= RAW_POLL.REPLY && value < RAW_POLL.QUEUED) {
+            return { kind: 'reply', byte: value - RAW_POLL.REPLY };
+        }
+        if (value === RAW_POLL.QUEUED) return { kind: 'queued' };
+        if (value === RAW_POLL.REFUSED) return { kind: 'refused' };
+        if (value >= RAW_POLL.REPLY_QUEUED && value < RAW_POLL.REPLY_REFUSED) {
+            return { kind: 'reply-queued', byte: value - RAW_POLL.REPLY_QUEUED };
+        }
+        if (value >= RAW_POLL.REPLY_REFUSED && value < RAW_POLL.REPLY_REFUSED + 0x100) {
+            return { kind: 'reply-refused', byte: value - RAW_POLL.REPLY_REFUSED };
+        }
+        return { kind: 'waiting', outstanding: value };
     }
 
     async armRaw() {

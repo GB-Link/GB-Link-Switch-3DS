@@ -12,11 +12,11 @@ import {
     supportsGen1VcBattle,
     VC_ROM_CHECKSUM_ADDRESS,
     VC_ROM_CHECKSUM_LENGTH,
-} from '../src/services/Gen1VcBattle.js?v=131';
+} from '../src/services/Gen1VcBattle.js?v=132';
 import {
     GEN1_VC_BATTLE_PROFILES,
     gen1VcProfilesForTitle,
-} from '../src/services/Gen1VcBattlePayload.js?v=130';
+} from '../src/services/Gen1VcBattlePayload.js?v=131';
 import {
     GEN1_COLOSSEUM_PROFILES,
     GEN1_UNIVERSAL_LOADER,
@@ -56,7 +56,7 @@ const containsSequence = (haystack, needle) => {
 };
 
 class FakeVcLink {
-    constructor(romChecksum = 0x047c) {
+    constructor(romChecksum = 0x047c, { version = null, batch = false, atomicPoll = false } = {}) {
         this.armed = 0;
         this.stopped = 0;
         this.bytes = [];
@@ -73,6 +73,12 @@ class FakeVcLink {
         this.loaderOutstandingCalls = 0;
         this.maxLoaderOutstanding = 0;
         this.loaderReady = false;
+        this.board = version ? { info: { version } } : null;
+        this.batch = batch;
+        this.atomicPoll = atomicPoll;
+        this.batchCalls = 0;
+        this.pollCalls = 0;
+        this.pollStep = 0;
     }
 
     async armRaw() { this.armed++; }
@@ -96,6 +102,41 @@ class FakeVcLink {
         return { byte: NO_INPUT, phase: RAW_ACCEPTED };
     }
 
+    async exchangeRawBatch(bytes) {
+        this.batchCalls++;
+        let accepted = 0;
+        for (const byte of bytes) {
+            const reply = await this.exchangeRaw(byte);
+            if (reply.phase !== RAW_ACCEPTED) break;
+            accepted++;
+        }
+        return accepted;
+    }
+
+    async rawPoll() {
+        this.pollCalls++;
+        if (!this.loaderReady) {
+            if (++this.pollStep % 3 === 0) this.loaderPolls++;
+            if (this.loaderPolls === 2) {
+                this.loaderOutstanding = 1;
+                return { kind: 'reply-queued', byte: 0x00 };
+            }
+            if (this.loaderPolls >= 4) {
+                this.loaderReady = true;
+                this.loaderOutstanding = 0;
+                return { kind: 'reply', byte: 0xFF };
+            }
+            if (this.pollStep % 2) {
+                this.loaderOutstanding = 1;
+                this.maxLoaderOutstanding = Math.max(this.maxLoaderOutstanding, 1);
+                return { kind: 'queued' };
+            }
+            return { kind: 'waiting', outstanding: 1 };
+        }
+        const reply = await this.rawReply();
+        return reply === null ? { kind: 'waiting', outstanding: 0 } : { kind: 'reply', byte: reply };
+    }
+
     async rawOutstanding() {
         this.outstandingCalls++;
         if (!this.loaderReady && this.loaderOutstanding && ++this.loaderOutstandingCalls >= 2) {
@@ -107,7 +148,7 @@ class FakeVcLink {
                 this.loaderReadyReplies.push(0xFF);
             }
         }
-        return Math.max(this.outstandingCalls < 3 ? 3 : 0, this.loaderOutstanding);
+        return Math.max(this.outstandingCalls < 3 ? 3 : 0, this.loaderReady ? 0 : this.loaderOutstanding);
     }
 
     async clearRawReplies() {
@@ -292,7 +333,7 @@ export async function testGen1VcBattle(check) {
     const gb = encodedParty(gbDecoded);
     const vcGame = { parts: { 0: new Uint8Array(10).fill(2), 1: vc.wire, 2: vc.patches }, shift: 0x5A };
     const gbGame = { parts: { 0: Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]), 1: gb.wire, 2: gb.patches } };
-    const link = new FakeVcLink(0x047c);
+    const link = new FakeVcLink(0x047c, { version: '2.6.15', batch: true, atomicPoll: true });
     const vcProtocol = new FakeVcProtocol(vcGame);
     const gbProtocol = new FakeGbProtocol(gbGame);
     const vcGameState = { shift: 0x5A, received: 9, lastAt: 0, afterBlocks: true };
@@ -358,9 +399,9 @@ export async function testGen1VcBattle(check) {
         && link.bytes.slice(1, expectedAt).every((byte) => byte === NO_INPUT)
         && link.bytes.length === expectedAt + expectedStream.length,
     'the raw VC link receives the loader, checksum probe, party, Yellow overlay, and launch stream');
-    check(link.loaderPolls >= 4 && link.maxLoaderOutstanding === 1
+    check(link.loaderPolls >= 4 && link.maxLoaderOutstanding === 1 && link.batchCalls > 0 && link.pollCalls > 0
         && containsSequence(link.bytes, GEN1_UNIVERSAL_LOADER) === expectedAt,
-        'the pending patch-list byte is flushed before the universal loader');
+        'the batched raw path flushes the pending byte and polls the loader without changing the stream');
     check(containsSequence(link.bytes, Uint8Array.of(FD, 0, 0x0A, 0, 0, 0)) > 0
         && containsSequence(link.bytes, profileBank(yellow, 0)) > 0,
     'the stream selects each SRAM bank before writing its overlay slice');

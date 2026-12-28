@@ -17,7 +17,7 @@
  */
 
 import { GEN1_COLOSSEUM_PROFILES, GEN1_UNIVERSAL_LOADER } from './Gen1BattlePayload.js?v=112';
-import { gen1VcProfilesForTitle } from './Gen1VcBattlePayload.js?v=130';
+import { gen1VcProfilesForTitle } from './Gen1VcBattlePayload.js?v=131';
 import { wirePartyForCartridge } from './Gen1CartBattle.js?v=112';
 import { RBYUtils } from './RBYUtils.js?v=108';
 import { sleep } from './Timers.js?v=108';
@@ -26,8 +26,8 @@ const FD = 0xfd;
 const NO_INPUT = 0xfe;
 const RAW_ACCEPTED = 0xff;
 const RAW_WINDOW = 16;
-const RAW_LOADER_POLL_MS = 4;
-const RAW_GRACE_MS = 250;
+const RAW_LOADER_POLL_MS = 2;
+const RAW_PHASE_SETTLE_MS = 25;
 const RAW_REPLY_TIMEOUT_MS = 2000;
 const RAW_REPLY_QUIET_MS = 80;
 const RAW_READ_TAIL = 48;
@@ -37,6 +37,7 @@ const WRITE_CHUNK = 512;
 const RAW_PHASE_GAP = 32;
 const LANGUAGE_KEYS = { 1: 'ja', 2: 'en', 3: 'fr', 4: 'it', 5: 'de', 7: 'es' };
 const RAW_FIRMWARE = '2.5.0';
+const RAW_BATCH_FIRMWARE = '2.6.15';
 export const VC_ROM_CHECKSUM_ADDRESS = 0x014e;
 export const VC_ROM_CHECKSUM_LENGTH = 2;
 
@@ -290,6 +291,8 @@ export class Gen1VcBattle {
         this.closed = false;
         this.rawArmed = false;
         this.rawOpen = false;
+        this.rawBatch = false;
+        this.rawPoll = false;
         this.exchangePromise = null;
         this.vcReady = false;
         this.gbReady = false;
@@ -318,6 +321,10 @@ export class Gen1VcBattle {
                 code: 'raw-unsupported',
             });
         }
+        this.rawBatch = Boolean(version && firmwareAtLeast(version, RAW_BATCH_FIRMWARE)
+            && this.vcLink.exchangeRawBatch && this.vcLink.rawOutstanding);
+        this.rawPoll = Boolean(version && firmwareAtLeast(version, RAW_BATCH_FIRMWARE)
+            && this.vcLink.rawPoll);
         await this.vcLink.armRaw();
         this.rawArmed = true;
     }
@@ -508,16 +515,14 @@ export class Gen1VcBattle {
         return { random: sharedRandom, vcParty, gbParty };
     }
 
-    async _exchangeRaw(bytes, { settle = true } = {}) {
+    async _exchangeRawBytes(bytes) {
         let at = 0;
-        let acceptedAt = 0;
         this._rawWaitAt = null;
         while (at < bytes.length) {
             if (this._stopped()) throw Object.assign(new Error('Gen 1 battle stopped'), { isStop: true });
             const reply = await this.vcLink.exchangeRaw(bytes[at]);
             if (reply.phase === RAW_ACCEPTED) {
                 this.rawOpen = true;
-                acceptedAt = at + 1;
                 at++;
                 if (at % RAW_WINDOW === 0) {
                     for (;;) {
@@ -536,7 +541,43 @@ export class Gen1VcBattle {
             }
             await sleep(1);
         }
-        if (!this.rawOpen || acceptedAt !== bytes.length) throw new Error('The VC payload stream was not accepted.');
+        if (!this.rawOpen) throw new Error('The VC payload stream was not accepted.');
+    }
+
+    async _exchangeRawBatch(bytes) {
+        let at = 0;
+        this._rawWaitAt = null;
+        while (at < bytes.length) {
+            if (this._stopped()) throw Object.assign(new Error('Gen 1 battle stopped'), { isStop: true });
+            const count = Math.min(RAW_WINDOW, bytes.length - at);
+            const accepted = await this.vcLink.exchangeRawBatch(bytes.subarray(at, at + count));
+            if (accepted > 0) {
+                this.rawOpen = true;
+                at += accepted;
+                continue;
+            }
+            if (!this.rawOpen) {
+                this._rawWaitAt ??= Date.now();
+                if (Date.now() - this._rawWaitAt > 5000) {
+                    throw new Error('The board did not enter the post-table VC payload mode.');
+                }
+                await sleep(2);
+                continue;
+            }
+            // The board stops accepting at its raw queue limit. Wait until
+            // enough of the window has drained, then try the same bytes again.
+            const deadline = Date.now() + 60000;
+            while (await this.vcLink.rawOutstanding() > RAW_WINDOW) {
+                if (this._stopped()) throw Object.assign(new Error('Gen 1 battle stopped'), { isStop: true });
+                if (Date.now() >= deadline) throw new Error('The 3DS did not consume the VC battle payload.');
+                await sleep(5);
+            }
+        }
+    }
+
+    async _exchangeRaw(bytes, { settle = true, graceMs = RAW_PHASE_SETTLE_MS } = {}) {
+        if (this.rawBatch) await this._exchangeRawBatch(bytes);
+        else await this._exchangeRawBytes(bytes);
         if (!settle) return;
 
         const deadline = Date.now() + 60000;
@@ -552,23 +593,30 @@ export class Gen1VcBattle {
             if (Date.now() >= deadline) throw new Error('The 3DS did not consume the VC battle payload.');
             await sleep(10);
         }
-        await sleep(RAW_GRACE_MS);
+        if (graceMs > 0) await sleep(graceMs);
     }
 
     async _collectRawReplies() {
         const replies = [];
         const deadline = Date.now() + RAW_REPLY_TIMEOUT_MS;
-        let lastReplyAt = 0;
         while (Date.now() < deadline) {
             if (this._stopped()) throw Object.assign(new Error('Gen 1 battle stopped'), { isStop: true });
             const byte = await this.vcLink.rawReply();
             if (byte === null) {
-                if (replies.length && Date.now() - lastReplyAt >= RAW_REPLY_QUIET_MS) break;
-                await sleep(5);
+                if (replies.length) {
+                    // Let late UDS units arrive, then make one final drain.
+                    await sleep(RAW_REPLY_QUIET_MS);
+                    for (;;) {
+                        const late = await this.vcLink.rawReply();
+                        if (late === null) break;
+                        replies.push(late);
+                    }
+                    break;
+                }
+                await sleep(2);
                 continue;
             }
             replies.push(byte);
-            lastReplyAt = Date.now();
         }
         return Uint8Array.from(replies);
     }
@@ -594,7 +642,7 @@ export class Gen1VcBattle {
         this.log('3DS VC loader: reading the ROM checksum');
         await this._exchangeRaw(probeCommand);
         this.log('3DS VC loader: checksum command settled; sending the read preamble');
-        await this._exchangeRaw(probeRead);
+        await this._exchangeRaw(probeRead, { graceMs: 0 });
         const replies = await this._collectRawReplies();
         const bytes = decodeVcRomRead(replies, VC_ROM_CHECKSUM_ADDRESS, VC_ROM_CHECKSUM_LENGTH);
         let checksum = bytes ? ((bytes[0] << 8) | bytes[1]) : null;
@@ -647,8 +695,31 @@ export class Gen1VcBattle {
                 }
             }
         };
+        const atomicLoaderReady = async () => {
+            const event = await this.vcLink.rawPoll();
+            outstanding = event.kind === 'waiting' ? event.outstanding : 0;
+            if (event.kind === 'reply' || event.kind === 'reply-queued' || event.kind === 'reply-refused') {
+                if (event.kind === 'reply-queued') polls++;
+                if (event.byte === 0xFF) {
+                    this.log(`3DS VC loader is waiting for its first transfer after ${polls} idle poll${polls === 1 ? '' : 's'}`);
+                    return true;
+                }
+                return false;
+            }
+            if (event.kind === 'queued') polls++;
+            return false;
+        };
         while (Date.now() < deadline) {
             if (this._stopped()) throw Object.assign(new Error('Gen 1 battle stopped'), { isStop: true });
+            if (this.rawPoll) {
+                if (await atomicLoaderReady()) return;
+                if (Date.now() - lastReport >= 5000) {
+                    lastReport = Date.now();
+                    this.log(`3DS VC loader is still loading (${polls} idle polls, ${outstanding} outstanding)`);
+                }
+                await sleep(RAW_LOADER_POLL_MS);
+                continue;
+            }
             if (await loaderReady()) return;
 
             outstanding = await this.vcLink.rawOutstanding();
@@ -682,7 +753,9 @@ export class Gen1VcBattle {
                     || (phase.kind === 'read' && phase.clear !== false)) {
                     await this.vcLink.clearRawReplies();
                 }
-                await this._exchangeRaw(phase.bytes);
+                await this._exchangeRaw(phase.bytes, {
+                    graceMs: phase.kind === 'write' || phase.kind === 'read' ? 0 : RAW_PHASE_SETTLE_MS,
+                });
                 if (phase.kind === 'read-command') {
                     this.log('3DS VC loader: setup command settled; sending the read-back preamble');
                 } else if (phase.kind === 'write') {

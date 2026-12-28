@@ -79,10 +79,10 @@ partner that stops answering.
    installs the matching paged payload on the 3DS. All 19 commercial Japanese and Western
    VC titles are supported. If the 3DS hosts the room, it plays Player 2 and a passive Game
    Boy plays Player 1. *Host Gen 1 room on the board* makes the board host a room that the
-   3DS joins as Player 1, with the Game Boy as Player 2; this needs board firmware 2.6.14 or
+   3DS joins as Player 1, with the Game Boy as Player 2; this needs board firmware 2.6.15 or
    newer. Passive Game Boy Player 1 needs GB-Link firmware 3.0 or newer, and board firmware
    2.5.0 or newer is still required for the raw VC transport. After *Stop* the board goes
-   back to its Switch mode. *Standalone*: no computer is needed; board firmware 2.6.14 runs
+   back to its Switch mode. *Standalone*: no computer is needed; board firmware 2.6.15 runs
    the same VC-side controller on the board, supports either
    player as Player 1, and leaves the physical Game Boy untouched.
 

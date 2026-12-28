@@ -9,7 +9,7 @@
  * firmware tells the session's battle seed, 2.3.5 on), seed (VcBattleRandom's, null while the session has none), hosting (the board
  * owns the room)}, 'log' (text), 'stats', 'disconnected'.
  */
-import { KIND, VC, GB_START_FLAG, FrameDecoder, buildFrame } from './VcWire.js?v=109';
+import { KIND, VC, GB_START_FLAG, FrameDecoder, buildFrame } from './VcWire.js?v=110';
 import { setTimer, clearTimer } from './Timers.js?v=108';
 
 // Native USB Serial/JTAG (C6, S3, C3), then dev-board USB-UART bridges (CP210x, CH34x, FTDI).
@@ -380,9 +380,13 @@ export class VcBoard extends EventTarget {
         return { byte: reply[0], phase: reply[1] };
     }
 
-    /** Arms, queries, reads replies from or stops the post-table raw stream (firmware with GB_RAW). */
-    async raw(mode) {
-        const reply = await this._request(VC.GB_RAW, VC.STATUS, Uint8Array.of(mode & 0xff));
+    /** Arms, queries, reads replies from, batches into or stops the post-table raw stream (firmware with GB_RAW). */
+    async raw(mode, bytes = null) {
+        const extra = bytes?.length ?? 0;
+        const payload = new Uint8Array(1 + extra);
+        payload[0] = mode & 0xff;
+        if (extra) payload.set(bytes, 1);
+        const reply = await this._request(VC.GB_RAW, VC.STATUS, payload);
         if (reply.length < 5) {
             throw boardError('raw-unsupported', 'The board firmware does not support the VC-side battle payload. Update the board firmware.');
         }

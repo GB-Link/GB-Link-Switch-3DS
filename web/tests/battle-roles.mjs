@@ -4,9 +4,9 @@
 import { GSCBattling } from '../src/services/GSCBattling.js?v=109';
 import { RBYBattling } from '../src/services/RBYBattling.js?v=109';
 import { useVcForBattle } from '../src/services/VcTrading.js?v=111';
-import { VcConnection } from '../src/services/VcConnection.js?v=110';
-import { VcBoard } from '../src/services/VcBoard.js?v=109';
-import { GB_START_FLAG, VC, ROOM, SESSION, PHASE } from '../src/services/VcWire.js?v=109';
+import { VcConnection } from '../src/services/VcConnection.js?v=111';
+import { VcBoard } from '../src/services/VcBoard.js?v=110';
+import { GB_START_FLAG, VC, ROOM, SESSION, PHASE } from '../src/services/VcWire.js?v=110';
 import { enterRbyCableClub } from '../src/services/RBYCableClub.js?v=109';
 
 const emptyWs = () => ({
@@ -169,5 +169,32 @@ export async function testBattleRoles(check) {
         const result = await enterRbyCableClub(gbLink, { stopped: () => true, forceActive: true });
         check(result === null && reset.join() === 'false' && !gbLink.passiveLink.master,
             'board-hosted rooms switch a passive Game Boy adapter to active Player 2 mode');
+    }
+
+    // Raw payload transport: batching and the atomic loader poll share the
+    // existing GB_RAW status reply, leaving older firmware on the byte path.
+    {
+        const calls = [];
+        const connection = new VcConnection({
+            async raw(mode, bytes = null) {
+                calls.push({ mode, bytes: bytes ? Array.from(bytes) : [] });
+                if (mode === 5) return Math.min(3, bytes.length);
+                if (mode === 6) {
+                    const poll = calls.filter((call) => call.mode === 6).length;
+                    return poll === 1 ? 0x1FF : poll === 2 ? 0x200 : 0x455;
+                }
+                return 0;
+            },
+        });
+        check(await connection.exchangeRawBatch(Uint8Array.of(1, 2, 3, 4)) === 3
+            && calls[0].mode === 5 && calls[0].bytes.join() === '1,2,3,4',
+        'VcConnection sends a bounded raw batch and returns the accepted count');
+        const reply = await connection.rawPoll();
+        const queued = await connection.rawPoll();
+        const replyQueued = await connection.rawPoll();
+        check(reply.kind === 'reply' && reply.byte === 0xFF
+            && queued.kind === 'queued' && replyQueued.kind === 'reply-queued'
+            && replyQueued.byte === 0x55 && calls[1].mode === 6,
+        'VcConnection decodes atomic loader replies, queued idle, and a combined reply plus queue');
     }
 }

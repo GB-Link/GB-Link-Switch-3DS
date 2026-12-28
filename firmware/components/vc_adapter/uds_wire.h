@@ -48,9 +48,9 @@
 /* GB-Link merge: with GB_START's SELF_PACED, the 3DS's next unit between the host's phases (udsWirePeek): `high` is the sync range the
  * host waits for; flags bit 0 has any other unit answered. -> GB_PEEK {result:u8 (enum UDSWirePeek), unit:u8} */
 #define UDS_CMD_GB_PEEK 0x14    /* {high:u8, flags:u8} */
-/* GB-Link merge: arm, query, or stop the post-table raw stream used by the
+/* GB-Link merge: arm, query, send, or stop the post-table raw stream used by the
  * VC-side Gen 1 ACE payload. Argument values are in the wire header. */
-#define UDS_CMD_GB_RAW 0x15     /* {mode:u8} -> STATUS */
+#define UDS_CMD_GB_RAW 0x15     /* {mode:u8[, bytes...]} -> STATUS */
 #define UDS_GB_PEEK_ANSWER 0x01
 #define UDS_GB_START_LOG 0x01
 #define UDS_GB_START_PICO 0x02

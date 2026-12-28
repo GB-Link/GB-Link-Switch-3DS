@@ -21,7 +21,7 @@ export const VC = {
     GB_XFER: 0x11,    // {byte the cartridge clocked out} -> GB_REPLY
     GB_STOP: 0x12,
     GB_PEEK: 0x14,    // {sync range, flags (bit 0: answer any other unit)} -> GB_PEEKED
-    GB_RAW: 0x15,     // {mode: 0 disable, 1 arm after table blocks, 2 query pending} -> STATUS
+    GB_RAW: 0x15,     // {mode[, bytes...]} raw payload control -> STATUS
     STATUS: 0x82,     // {request type, result:s32 LE}
     LOG: 0x84,        // {text}
     GB_STATE: 0x90,   // {room, session (0xFF none), wire phase, generation, channel, comm id, seed, seeded, hosting}
@@ -34,7 +34,15 @@ export const VC = {
 export const PEEK = { LEFT: 0, ANSWERED: 1, WAITING: 2, NONE: 3, BUSY: 4 };
 
 /** GB_RAW modes (uds_wire.h). */
-export const RAW_MODE = { DISABLE: 0, ENABLE: 1, OUTSTANDING: 2, REPLY: 3, CLEAR: 4 };
+export const RAW_MODE = {
+    DISABLE: 0, ENABLE: 1, OUTSTANDING: 2, REPLY: 3, CLEAR: 4, BATCH: 5, POLL: 6,
+};
+
+/** UDS_GB_RAW_POLL results. Values below REPLY are the outstanding host-unit count. */
+export const RAW_POLL = {
+    REPLY: 0x100, QUEUED: 0x200, REFUSED: 0x300,
+    REPLY_QUEUED: 0x400, REPLY_REFUSED: 0x500,
+};
 
 // SELF_PACED: the page clocks every transfer at its own pace, as a game does (the trade engine, the emulated game)
 // HOST_ROOM: the board hosts a room the 3DS joins (with its comm id appended to GB_START)

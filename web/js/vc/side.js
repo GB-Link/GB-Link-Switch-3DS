@@ -4,7 +4,7 @@
 // tools/sync-pokemon-web.sh) does the rest, with that page's servers or, for the Game Boy, a room in this page (room.js).
 
 import { SettingsManager } from '../../src/services/SettingsManager.js?v=108';
-import { ROOM } from '../../src/services/VcWire.js?v=109';
+import { ROOM } from '../../src/services/VcWire.js?v=110';
 import { GbLinkTradeConnection } from './gblink-connection.js';
 import { joinRoom } from './room.js';
 
@@ -64,7 +64,7 @@ export const loadTrade = () => Promise.all([
     import('../../src/services/GSCTradingKOR.js?v=108'),
     import('../../src/services/RBYBattling.js?v=109'),
     import('../../src/services/GSCBattling.js?v=109'),
-    import('../../src/services/VcConnection.js?v=110'),
+    import('../../src/services/VcConnection.js?v=111'),
     import('../../src/services/VcTrading.js?v=111'),
     import('../../src/services/RBYCableClub.js?v=109'),
     import('./cable-club.js?v=130'),
@@ -483,7 +483,7 @@ export function createVcSide(host) {
                         if (!hostedByBoard && !adapter.passive) {
                             throw new Error('A 3DS-hosted Gen 1 battle needs the Game Boy as Player 1, with GB-Link firmware 3.0 or newer for passive link mode.');
                         }
-                        gen1VcModule = await import('../../src/services/Gen1VcBattle.js?v=131');
+                        gen1VcModule = await import('../../src/services/Gen1VcBattle.js?v=132');
                         vcBattleSupported = gen1VcModule.supportsGen1VcBattle(room.commId);
                         if (!vcBattleSupported) {
                             if (!adapter.passive) {

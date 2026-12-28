@@ -382,6 +382,10 @@ int udsWireRawRead(struct UDSWire* wire) {
 	return byte;
 }
 
+bool udsWireRawReplyPending(const struct UDSWire* wire) {
+	return wire->phase == UDS_WIRE_RAW && wire->rawReplyCount != 0;
+}
+
 void udsWireRawClear(struct UDSWire* wire) {
 	if (wire->phase != UDS_WIRE_RAW) return;
 	uint8_t byte;

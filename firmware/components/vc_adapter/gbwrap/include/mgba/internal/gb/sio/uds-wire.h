@@ -254,6 +254,7 @@ void udsWireSetRawAfterBlocks(struct UDSWire* wire, bool enabled);
 bool udsWireRawRefused(const struct UDSWire* wire);
 uint32_t udsWireRawOutstanding(const struct UDSWire* wire);
 int udsWireRawRead(struct UDSWire* wire);
+bool udsWireRawReplyPending(const struct UDSWire* wire);
 void udsWireRawClear(struct UDSWire* wire);
 
 // Values in GB_REPLY while the wire is in its raw phase.
@@ -266,6 +267,20 @@ void udsWireRawClear(struct UDSWire* wire);
 #define UDS_GB_RAW_QUERY 2
 #define UDS_GB_RAW_READ 3
 #define UDS_GB_RAW_CLEAR 4
+#define UDS_GB_RAW_BATCH 5
+#define UDS_GB_RAW_POLL 6
+#define UDS_GB_RAW_NO_INPUT 0xFE
+#define UDS_GB_RAW_BATCH_MAX 16
+/* Raw traffic is independent of the ordinary cable's smaller send window.
+ * Keep at most 32 host units unpaired so a large USB write cannot queue the
+ * whole payload ahead of the 3DS. */
+#define UDS_GB_RAW_BATCH_LIMIT 32
+/* UDS_GB_RAW_POLL result flags. Values below 0x100 are the outstanding count. */
+#define UDS_GB_RAW_POLL_REPLY 0x100
+#define UDS_GB_RAW_POLL_QUEUED 0x200
+#define UDS_GB_RAW_POLL_REFUSED 0x300
+#define UDS_GB_RAW_POLL_REPLY_QUEUED 0x400
+#define UDS_GB_RAW_POLL_REPLY_REFUSED 0x500
 
 // Call every millisecond or so: brings the session's state in (link up, link lost), runs the 3DS side of a sync and ends a
 // MENU or PASS that has gone quiet.

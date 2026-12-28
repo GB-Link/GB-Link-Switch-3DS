@@ -2383,6 +2383,54 @@ static void peek(const struct request *request)
     s_send(UDS_EVT_GB_PEEK, request->seq, payload, sizeof(payload));
 }
 
+/* GB_RAW mode 5: queue as many host bytes as the raw window accepts. */
+static void raw_batch(const struct request *request)
+{
+    int32_t accepted = 0;
+    if (s_active && s_front == FRONT_XFER && s_wire.phase == UDS_WIRE_RAW && request->length >= 2) {
+        const size_t count = request->length - 1 > UDS_GB_RAW_BATCH_MAX
+                           ? UDS_GB_RAW_BATCH_MAX : (size_t)request->length - 1;
+        for (size_t i = 0; i < count; ++i) {
+            if (udsWireRawOutstanding(&s_wire) >= UDS_GB_RAW_BATCH_LIMIT) break;
+            udsWireExchangedRaw(&s_wire, s_now, request->data[1 + i]);
+            if (udsWireRawRefused(&s_wire)) break;
+            ++accepted;
+        }
+    }
+    send_status(request->type, request->seq, accepted);
+}
+
+/* GB_RAW mode 6: one atomic loader-wait step. Return a waiting 3DS unit when
+ * one is available, otherwise report the in-flight count or queue one idle FE
+ * only when nothing else is pending. Doing this in one wrapper request avoids
+ * a race between a separate reply query and transfer. */
+static void raw_poll(const struct request *request)
+{
+    int32_t result = 0;
+    if (s_active && s_front == FRONT_XFER && s_wire.phase == UDS_WIRE_RAW) {
+        const int reply = udsWireRawRead(&s_wire);
+        if (reply >= 0) {
+            if (reply != 0xFF && udsWireRawOutstanding(&s_wire) == 0 &&
+                !udsWireRawReplyPending(&s_wire)) {
+                udsWireExchangedRaw(&s_wire, s_now, UDS_GB_RAW_NO_INPUT);
+                result = (udsWireRawRefused(&s_wire)
+                             ? UDS_GB_RAW_POLL_REPLY_REFUSED : UDS_GB_RAW_POLL_REPLY_QUEUED) | reply;
+            } else {
+                result = UDS_GB_RAW_POLL_REPLY | reply;
+            }
+        } else {
+            const uint32_t outstanding = udsWireRawOutstanding(&s_wire);
+            if (outstanding) {
+                result = (int32_t)outstanding;
+            } else {
+                udsWireExchangedRaw(&s_wire, s_now, UDS_GB_RAW_NO_INPUT);
+                result = udsWireRawRefused(&s_wire) ? UDS_GB_RAW_POLL_REFUSED : UDS_GB_RAW_POLL_QUEUED;
+            }
+        }
+    }
+    send_status(request->type, request->seq, result);
+}
+
 static void handle(const struct request *request)
 {
     switch (request->type) {
@@ -2407,6 +2455,10 @@ static void handle(const struct request *request)
             } else if (request->data[0] == UDS_GB_RAW_CLEAR) {
                 udsWireRawClear(&s_wire);
                 send_status(request->type, request->seq, ESP_OK);
+            } else if (request->data[0] == UDS_GB_RAW_BATCH) {
+                raw_batch(request);
+            } else if (request->data[0] == UDS_GB_RAW_POLL) {
+                raw_poll(request);
             } else {
                 udsWireSetRawAfterBlocks(&s_wire, false);
                 send_status(request->type, request->seq, ESP_OK);
