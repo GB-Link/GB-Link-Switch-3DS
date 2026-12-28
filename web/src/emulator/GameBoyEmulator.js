@@ -22,10 +22,10 @@ const AUDIO_TARGET_SECONDS = 0.07;
 
 export class GameBoyEmulator {
     static async create(moduleOptions = {}) {
-        const { default: createGbEmu } = await import('../../emulator/mgba-gb.js?v=108');
+        const { default: createGbEmu } = await import('../../emulator/mgba-gb.js?v=109');
         const options = { ...moduleOptions };
         if (!options.locateFile && typeof window !== 'undefined') {
-            options.locateFile = (path) => new URL(`../../emulator/${path}?v=108`, import.meta.url).href;
+            options.locateFile = (path) => new URL(`../../emulator/${path}?v=109`, import.meta.url).href;
         }
         return new GameBoyEmulator(await createGbEmu(options));
     }
@@ -135,6 +135,11 @@ export class GameBoyEmulator {
     setRomHook(offset, handler = null) {
         this.m.onRomHook = handler;
         return this.loaded && this.m._emu_rom_hook(handler ? offset : -1) === 1;
+    }
+
+    /** Writes one byte into the cartridge ROM, for a Virtual Console style patch. */
+    writeRom(offset, value) {
+        return this.loaded && this.m._emu_rom_write8(offset, value & 0xff) === 1;
     }
 
     /** Keys from one input source (keyboard, gamepad, touch...); all sources are OR'ed. */

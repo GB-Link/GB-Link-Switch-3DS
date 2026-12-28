@@ -343,7 +343,17 @@ export class VcBoard extends EventTarget {
             payload[18 + 2 * i] = code >> 8;
         });
         if (hosting) new DataView(payload.buffer).setUint32(37, hostCommId >>> 0, true);
-        const reply = await this._request(VC.GB_START, VC.STATUS, payload, 3000);
+        // Clear before the request: the wrapper can report its first joined
+        // state in the same read as the command's reply, and that state carries
+        // the seed an emulator needs. Clearing afterwards would discard it.
+        this.state = null;
+        let reply;
+        try {
+            reply = await this._request(VC.GB_START, VC.STATUS, payload, 3000);
+        } catch (error) {
+            this.state = null;
+            throw error;
+        }
         const result = new DataView(reply.buffer, reply.byteOffset, reply.byteLength).getInt32(1, true);
         if (result !== 0) {
             // ESP_ERR_NOT_FOUND: no 3DS key stored; ESP_ERR_NOT_SUPPORTED: not a Gen 1 or 2 Pokémon game
@@ -352,7 +362,6 @@ export class VcBoard extends EventTarget {
             throw boardError('start-failed', `The board could not start the link (error ${result}).`);
         }
         this.started = true;
-        this.state = null;
         clearTimer(this._heartbeat);
         // On the worker's clock: in a hidden tab the page's own would let the board's 10 s pass
         this._heartbeat = setTimer(() => { this._send(VC.PING).sent.catch(() => {}); }, HEARTBEAT_MS, { repeat: true });

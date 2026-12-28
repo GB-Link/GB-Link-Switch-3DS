@@ -5,7 +5,7 @@ import { GSCBattling } from '../src/services/GSCBattling.js?v=109';
 import { RBYBattling } from '../src/services/RBYBattling.js?v=109';
 import { useVcForBattle } from '../src/services/VcTrading.js?v=111';
 import { VcConnection } from '../src/services/VcConnection.js?v=112';
-import { VcBoard } from '../src/services/VcBoard.js?v=110';
+import { VcBoard } from '../src/services/VcBoard.js?v=111';
 import { GB_START_FLAG, VC, ROOM, SESSION, PHASE } from '../src/services/VcWire.js?v=111';
 import { enterRbyCableClub } from '../src/services/RBYCableClub.js?v=109';
 

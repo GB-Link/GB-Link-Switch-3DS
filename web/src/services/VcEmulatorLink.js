@@ -5,12 +5,14 @@
  * cable. The game is Player 1 and the hosting 3DS's game Player 2, as on a cable. A Gen 1 battle's random numbers are the 3DS's
  * own all the same (VcBattleRandom), and the game draws them as the 3DS does.
  */
-import { LINK_LATER } from '../emulator/GameBoyEmulator.js?v=108';
+import { LINK_LATER } from '../emulator/GameBoyEmulator.js?v=109';
 import { VcBattleRandom, battleRandomHook } from './VcBattleRandom.js?v=108';
 import { ROOM } from './VcWire.js?v=108';
 
 // What the game reads when the board is gone: nobody shifted
 const UNHEARD = 0xff;
+const RET = 0xc9;
+const RET_C = 0xd8;
 
 export class VcEmulatorLink {
     constructor(board, emulator) {
@@ -21,7 +23,13 @@ export class VcEmulatorLink {
         this.exchanges = 0;
         this._random = null;
         this._seed = null;
-        this._onState = (event) => this._seedFrom(event.detail);
+        this._randomHook = -1;
+        this._randomOriginal = null;
+        this._sawState = false;
+        this._onState = (event) => {
+            this._sawState = true;
+            this._seedFrom(event.detail);
+        };
         // Called once if the board's firmware (before 2.3.5) cannot tell a Gen 1 room's battle seed: battles will differ by chance
         this.onUnseeded = null;
         this._unseededTold = false;
@@ -31,13 +39,19 @@ export class VcEmulatorLink {
     async start({ title, name, log = false }) {
         this.running = true;
         this.exchanges = 0;
+        this._unseededTold = false;
+        this._random = null;
+        this._seed = null;
+        this._sawState = false;
+        this._hookRandom();
         try {
             await this.board.startXfer({ title, name, log });
         } catch (error) {
             this.running = false;
+            this._unhookRandom();
             throw error;
         }
-        this._hookRandom();
+        if (!this._sawState && this.board.state) this._seedFrom(this.board.state);
         this.emulator.setLinkClockHandler((byte) => {
             if (!this.running) return -1;
             this._queue = this._queue.then(() => this._exchange(byte));
@@ -50,10 +64,7 @@ export class VcEmulatorLink {
         this.running = false;
         this.emulator.setLinkClockHandler(null);
         this.emulator.answerLink(UNHEARD); // a transfer still held goes on as with nothing on the cable
-        this.board.removeEventListener('state', this._onState);
-        this.emulator.setRomHook(-1);
-        this._random = null;
-        this._seed = null;
+        this._unhookRandom();
         await this.board.stop();
     }
 
@@ -69,13 +80,39 @@ export class VcEmulatorLink {
         if (this.running) this.emulator.answerLink(reply);
     }
 
-    /** The game's battle random numbers come from the 3DS's generator while the wireless session has a seed. */
+    /**
+     * The game's battle random numbers come from the 3DS's generator while
+     * the wireless session has a seed. The Virtual Console replaces the stock
+     * BattleRandom's conditional return with an unconditional one before
+     * placing the same hook; do that too so every call returns the LCG byte.
+     */
     _hookRandom() {
         const at = this.emulator.rom ? battleRandomHook(this.emulator.rom) : -1;
         if (at < 0) return;
+        const original = this.emulator.rom[at];
+        const patched = original === RET_C;
+        if (patched && (!this.emulator.writeRom || !this.emulator.writeRom(at, RET))) return;
+        if (!this.emulator.setRomHook(at, () => (this._random ? this._random.next() : -1))) {
+            if (patched) this.emulator.writeRom(at, original);
+            return;
+        }
+        this._randomHook = at;
+        this._randomOriginal = patched ? original : null;
         this.board.addEventListener('state', this._onState);
-        this._seedFrom(this.board.state);
-        this.emulator.setRomHook(at, () => (this._random ? this._random.next() : -1));
+    }
+
+    _unhookRandom() {
+        this.board.removeEventListener('state', this._onState);
+        if (this._randomHook >= 0) {
+            this.emulator.setRomHook(-1);
+            if (this._randomOriginal !== null) {
+                this.emulator.writeRom(this._randomHook, this._randomOriginal);
+            }
+        }
+        this._randomHook = -1;
+        this._randomOriginal = null;
+        this._random = null;
+        this._seed = null;
     }
 
     _seedFrom(state) {

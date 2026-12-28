@@ -87,12 +87,12 @@ export const loadTrade = () => Promise.all([
 
 let emulatorModules = null;
 const loadEmulator = async () => (emulatorModules ??= await Promise.all([
-    import('../../src/emulator/GameBoyEmulator.js?v=108'),
-    import('../../src/emulator/EmulatorInput.js?v=108'),
+    import('../../src/emulator/GameBoyEmulator.js?v=109'),
+    import('../../src/emulator/EmulatorInput.js?v=109'),
     import('../../src/emulator/GameStore.js?v=108'),
     import('../../src/emulator/GameClock.js?v=108'),
     import('../../src/emulator/RomInfo.js?v=108'),
-    import('../../src/services/VcEmulatorLink.js?v=108'),
+    import('../../src/services/VcEmulatorLink.js?v=109'),
 ]).then(([core, input, store, clock, info, link]) => ({
     GameBoyEmulator: core.GameBoyEmulator,
     EmulatorInput: input.EmulatorInput,
