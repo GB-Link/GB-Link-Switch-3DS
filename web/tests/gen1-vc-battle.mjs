@@ -4,6 +4,7 @@
 import {
     buildVcLoaderPrologue,
     buildVcLoaderStream,
+    buildVcProfilePhases,
     buildVcProfileStream,
     buildVcRomReadStream,
     decodeVcRomRead,
@@ -11,18 +12,18 @@ import {
     supportsGen1VcBattle,
     VC_ROM_CHECKSUM_ADDRESS,
     VC_ROM_CHECKSUM_LENGTH,
-} from '../src/services/Gen1VcBattle.js?v=129';
+} from '../src/services/Gen1VcBattle.js?v=131';
 import {
     GEN1_VC_BATTLE_PROFILES,
     gen1VcProfilesForTitle,
-} from '../src/services/Gen1VcBattlePayload.js?v=129';
+} from '../src/services/Gen1VcBattlePayload.js?v=130';
 import {
     GEN1_COLOSSEUM_PROFILES,
     GEN1_UNIVERSAL_LOADER,
 } from '../src/services/Gen1BattlePayload.js?v=112';
 import { RBYUtils } from '../src/services/RBYUtils.js?v=108';
-import { RBYBattling } from '../src/services/RBYBattling.js?v=108';
-import { useVcForBattle } from '../src/services/VcTrading.js?v=110';
+import { RBYBattling } from '../src/services/RBYBattling.js?v=109';
+import { useVcForBattle } from '../src/services/VcTrading.js?v=111';
 import { colosseumPartyForCartridge } from '../src/services/Gen1CartBattle.js?v=112';
 
 const FD = 0xFD;
@@ -65,6 +66,7 @@ class FakeVcLink {
         this.romChecksum = romChecksum;
         this.phaseBytes = [];
         this.pendingReplies = [];
+        this.phaseParsed = false;
         this.loaderReadyReplies = [];
         this.loaderPolls = 0;
         this.loaderOutstanding = 0;
@@ -112,6 +114,7 @@ class FakeVcLink {
         this.clears++;
         this.phaseBytes = [];
         this.pendingReplies = [];
+        this.phaseParsed = false;
     }
 
     async rawReply() {
@@ -121,6 +124,7 @@ class FakeVcLink {
     }
 
     _parsePhase() {
+        if (this.phaseParsed) return;
         const bytes = this.phaseBytes;
         for (let at = 0; at + 5 < bytes.length; at++) {
             if (bytes[at] !== FD) continue;
@@ -129,6 +133,7 @@ class FakeVcLink {
                 const length = bytes[at + 4] | (bytes[at + 5] << 8);
                 const dataAt = at + 6 + 32 + 1;
                 if (dataAt + length > bytes.length) return;
+                this.phaseParsed = true;
                 let sum = 0;
                 for (let i = 0; i < length; i++) sum = (sum + bytes[dataAt + i]) & 0xFFFF;
                 this.pendingReplies = [NO_INPUT, NO_INPUT, 0, sum & 0xFF, sum >> 8, 0, NO_INPUT];
@@ -137,6 +142,7 @@ class FakeVcLink {
             if (kind === 2) {
                 const address = bytes[at + 2] | (bytes[at + 3] << 8);
                 const length = bytes[at + 4] | (bytes[at + 5] << 8);
+                this.phaseParsed = true;
                 const data = address === VC_ROM_CHECKSUM_ADDRESS
                     ? [this.romChecksum >> 8, this.romChecksum & 0xFF]
                     : new Array(length).fill(0xF0);
@@ -159,6 +165,7 @@ class FakeVcProtocol {
         this.language = 2;
         this.isJapanese = false;
         this.stopTrade = false;
+        this.isPlayer1 = false;
         this.vcGame = { shift: NO_INPUT, received: 0, lastAt: 0 };
         this.fedSections = [null, null, null];
         this.calls = [];
@@ -186,14 +193,21 @@ class FakeGbProtocol {
         this.usb = { passiveLink: { master: true } };
         this.fedSections = [null, null, null];
         this.calls = [];
+        this.keepAlive = [];
         this.game = game;
     }
 
     get isDeviceMaster() { return this.usb.passiveLink.master; }
     async sitToTable() { return true; }
+    async exchangeByte(byte) { this.keepAlive.push(byte); return NO_INPUT; }
     prepareChecksForSection() {}
     getSectionLength(index) { return this.SPECIAL_SECTIONS_LEN[index]; }
     getSectionChecker() { return new Array(418).fill((value) => value); }
+
+    async readSection(index, source, skipSync) {
+        this.calls.push({ index, source: Uint8Array.from(source), skipSync });
+        return new Uint8Array(this.game.parts[index]);
+    }
 
     async exchangeSectionAsFollower(index, length, fillers, source, checker, starter) {
         this.calls.push({ index, length, source: Uint8Array.from(source), starter });
@@ -235,6 +249,9 @@ export async function testGen1VcBattle(check) {
                 && profile.romChecksum === romChecksum
                 && profile.layout === 'paged-wram'
                 && profile.overlayRuntime.length > 0
+                && profile.setup.length > 0
+                && profile.setupP1.length > 0
+                && profile.setupP1.some((byte, index) => byte !== profile.setup[index])
                 && profile.overlayBanks.every((part) => part.bank >= 0 && part.bank < 4
                     && part.offset >= 0);
         })
@@ -354,6 +371,75 @@ export async function testGen1VcBattle(check) {
         'each padded loader phase is acknowledged and raw mode is stopped afterwards');
     check(vcGameState.shift === NO_INPUT && statuses.some(([side]) => side === 'vc'),
         'the VC game is left ready for the normal action-sync clock');
+
+    // Player 1 is the mirror image: capture the VC's own random list first,
+    // seed the active Game Boy P2, and install the Player 1 return-seat setup.
+    {
+        const p1VcDecoded = sampleParty(2, 0xA1);
+        const p1GbDecoded = sampleParty(3, 0xB2);
+        const p1Vc = encodedParty(p1VcDecoded);
+        const p1Gb = encodedParty(p1GbDecoded);
+        const vcRandom = Uint8Array.of(0x18, 0x27, 0x36, 0x45, 0x54, 0x63, 0x72, 0x81, 0x90, 0xAF);
+        const gbOwnRandom = new Uint8Array(10).fill(0x33);
+        const vcGame = { parts: { 0: vcRandom, 1: p1Vc.wire, 2: p1Vc.patches }, shift: 0x77 };
+        const gbGame = { parts: { 0: gbOwnRandom, 1: p1Gb.wire, 2: p1Gb.patches } };
+        const p1Link = new FakeVcLink(0x047C);
+        const p1VcProtocol = new FakeVcProtocol(vcGame);
+        const p1GbProtocol = new FakeGbProtocol(gbGame);
+        const p1State = { shift: 0x77, received: 4, lastAt: 0, afterBlocks: true };
+        p1VcProtocol.isPlayer1 = true;
+        p1VcProtocol.vcGame = p1State;
+        p1GbProtocol.usb.passiveLink.master = false;
+
+        const p1Battle = new Gen1VcBattle({
+            vcLink: p1Link,
+            vcProtocol: p1VcProtocol,
+            gbProtocol: p1GbProtocol,
+            commId: 0x00171010,
+            log: () => {},
+        });
+        await p1Battle.arm();
+        p1Battle.attach();
+        await Promise.all([p1VcProtocol.sitToTable(), p1GbProtocol.sitToTable()]);
+        const [p1FromVc, p1FromGb] = await Promise.all([
+            p1VcProtocol.bufferedBattle(), p1GbProtocol.bufferedBattle(),
+        ]);
+        check(p1FromVc && p1FromGb && p1Battle.profile?.id === 'yellow_en',
+            'Player 1 VC still identifies the ROM through the resident loader');
+        check(p1VcProtocol.calls.length === 3 && p1GbProtocol.calls.length === 3
+            && p1VcProtocol.calls[0].index === 0 && p1GbProtocol.calls[0].index === 0,
+        'a Player 1 battle exchanges all three blocks in order on both sides');
+        check(p1GbProtocol.keepAlive.length > 0 && p1GbProtocol.keepAlive.every((byte) => byte === NO_INPUT),
+            'the active Game Boy P2 stays clocked with no-input units during the VC loader wait');
+        check(p1VcProtocol.calls[0].source.every((byte) => byte === 0),
+            'the VC Player 1 random section starts with the peer placeholder');
+        check(p1GbProtocol.calls[0].source.every((byte, index) => byte === vcRandom[index]),
+            'the active Game Boy P2 receives the 3DS Player 1 random list');
+        const trigger = Uint8Array.from(GEN1_COLOSSEUM_PROFILES.en.party);
+        RBYUtils.createPatchesData(trigger, new Uint8Array(197), false);
+        check(p1VcProtocol.calls[1].source.every((byte, index) => byte === trigger[index])
+            && p1GbProtocol.calls[1].source.every((byte, index) => byte === p1Vc.wire[index])
+            && p1GbProtocol.calls[2].source.every((byte, index) => byte === p1Vc.patches[index]),
+        'the trigger reaches the VC while the Game Boy receives the real VC party and patches');
+        check(p1VcProtocol.lastRandom.every((byte, index) => byte === vcRandom[index])
+            && p1GbProtocol.lastRandom.every((byte, index) => byte === vcRandom[index]),
+        'both protocols use the 3DS Player 1 list as the shared battle seed');
+
+        const phases = buildVcProfilePhases(yellow, p1GbDecoded, vcRandom, 1);
+        const setupPhase = phases.find((phase) => phase.name === 'setup');
+        const expectedP1 = Uint8Array.from([
+            ...buildVcLoaderPrologue(),
+            ...buildVcRomReadStream(VC_ROM_CHECKSUM_ADDRESS, VC_ROM_CHECKSUM_LENGTH),
+            ...buildVcProfileStream(yellow, p1GbDecoded, vcRandom, 1),
+        ]);
+        check(setupPhase && containsSequence(setupPhase.bytes, yellow.setupP1) >= 1,
+            'the profile phase writer selects the Player 1 setup image');
+        check(containsSequence(p1Link.bytes, expectedP1) >= 1
+            && containsSequence(p1Link.bytes, yellow.setupP1) >= 1,
+        'the VC Player 1 stream installs the Player 1 return-seat payload and shared VC list');
+        check(p1State.shift === NO_INPUT && p1Link.stopped === 1,
+            'the VC Player 1 setup leaves the game ready for action sync');
+    }
 
     // Every commercial VC title must resolve through its room family, have a
     // unique inner-ROM checksum, receive the matching language trigger, and

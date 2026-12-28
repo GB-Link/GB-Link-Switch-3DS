@@ -579,7 +579,7 @@
             <div class="choices">
                 <div class="choice">
                     <h3>Through this computer</h3>
-                    <p>The GB-Link from step 2 and the board both on USB, this page in between. Keep the tab open while you play. The 3DS's room tells the page which games link, and in Gold, Silver and Crystal whether they trade or battle. In Red, Blue and Yellow the first player to pick at the Cable Club menu decides for both.</p>
+                    <p>The GB-Link from step 2 and the board both on USB, this page in between. Keep the tab open while you play. Let the 3DS host its room, or let the board host a Gen 1 room for the 3DS to join. The room owner fixes the battle seats: a hosting 3DS is Player 2 and a joining 3DS is Player 1.</p>
                     <div class="vc-game">
                         <label class="vc-language">3DS <select id="vc-computer-language">
                                 <option value="2">English</option>
@@ -614,7 +614,8 @@
                         </div>
                     </div>
                     <div class="actions">
-                        <button class="primary" id="vc-computer-start" disabled>Start</button>
+                        <button class="primary" id="vc-computer-host" disabled>Host Gen 1 room on the board</button>
+                        <button id="vc-computer-start" disabled>Join the 3DS's room</button>
                         <button id="vc-computer-stop" hidden>Stop</button>
                     </div>
                     <p class="status" id="vc-computer-status" aria-live="polite"></p>
@@ -661,12 +662,13 @@
                 <summary>On the consoles</summary>
                 <p class="fine"><strong>Through this computer</strong></p>
                 <ol class="fine">
-                    <li>Pick each game's language and press Start. The board restarts in its 3DS mode, which takes a few seconds.</li>
-                    <li>On the 3DS, talk to the Cable Club receptionist. In Gold, Silver and Crystal, open the Trade Center or the Colosseum; the board joins it and tells the page which generation links.</li>
+                    <li>Pick each game's language. The board restarts in its 3DS mode, which takes a few seconds.</li>
+                    <li><strong>Board hosts a Gen 1 room:</strong> press <strong>Host Gen 1 room on the board</strong>, then choose Join in the 3DS Virtual Console link menu and talk to the Cable Club receptionist. The 3DS is Player 1 and the Game Boy is Player 2.</li>
+                    <li><strong>3DS hosts:</strong> press <strong>Join the 3DS's room</strong>. On the 3DS, talk to the Cable Club receptionist. In Gold, Silver and Crystal, open the Trade Center or the Colosseum; the board joins it and tells the page which generation links. The 3DS is Player 2 and the Game Boy is Player 1 when its adapter supports passive mode.</li>
                     <li>Gold, Silver and Crystal: on the Game Boy, talk to the receptionist and pick the same room.</li>
                     <li>Red, Blue and Yellow: talk to the receptionist on both consoles and stay at the room menu. Either player may pick the Trade Center, the Colosseum or Cancel first; the other console follows by itself. Selecting Colosseum puts both games in the Colosseum and uses its battle table for the synchronized battle. The 3DS can start its placeholder battle as soon as it reaches the table, while the Game Boy prepares the cartridge and shows its localized PLEASE WAIT screen.</li>
                     <li>Trades and battles are buffered: when a game first shows a ghost trade, pick CANCEL; in a Gen 1 ghost battle, pick any action and then RUN/FLEE.</li>
-                    <li>In battles the Game Boy plays Player 1 and the 3DS Player 2. The GB-Link needs firmware 3.0 or newer for that (step 2); with older firmware both play Player 2, and two Pokémon with exactly the same Speed can put the battle out of step.</li>
+                    <li>For Red, Blue and Yellow battles the room owner fixes the seats: the 3DS is Player 2 when it hosts the UDS room and Player 1 when it joins the board's room. The Game Boy takes the other seat. Passive Game Boy Player 1 needs GB-Link firmware 3.0 or newer; when 3DS-hosted mode has no passive adapter, both games are Player 2 and two Pokémon with exactly the same Speed can put the battle out of step.</li>
                 </ol>
                 <p class="fine"><strong>Standalone</strong></p>
                 <ol class="fine">
@@ -922,7 +924,7 @@
         <p>Works in Chrome, Edge and other Chromium browsers on a computer. <a href="https://github.com/GB-Link/GB-Link-Switch-LDN">Source</a> · AGPL-3.0. Firmware is written with <a href="https://github.com/espressif/esptool-js">esptool-js</a> (Apache-2.0) and <a href="https://github.com/picoflash/picoflash">picoflash</a> (MIT). The emulator is <a href="https://mgba.io">mGBA</a> (<a href="emulator/LICENSE-mGBA.txt">MPL-2.0</a>). Not affiliated with Nintendo or The Pokémon Company.</p>
     </footer>
 
-    <script type="module" src="js/app.js?v=129"></script>
+    <script type="module" src="js/app.js?v=131"></script>
     <script src="js/launcher-return.js"></script>
 </body>
 </html>

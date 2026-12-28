@@ -29,10 +29,17 @@ export function linkMenuChoice(selection) {
 /**
  * Takes the Game Boy through the receptionist and the link menu. `usb`: the GB-Link connection (writeByte, readByte, passiveLink).
  * `pick()`: the other console's selection once it has one, else null. `onPick(selection)`: the Game Boy's player pressed first.
+ * `forceActive`: enter as Player 2 (a 3DS joining a board-hosted room), even if the adapter supports passive mode.
  * Resolves with the selection the Game Boy went with, or null once `stopped()`.
  */
-export async function enterRbyCableClub(usb, { stopped = () => false, pick = () => null, onPick = null } = {}) {
-    const passive = usb.passiveLink;
+export async function enterRbyCableClub(usb, {
+    stopped = () => false,
+    pick = () => null,
+    onPick = null,
+    forceActive = false,
+} = {}) {
+    if (forceActive && usb.passiveLink?.master) await usb.passiveLink.setMaster(false);
+    const passive = forceActive ? null : usb.passiveLink;
     if (passive) {
         await passive.setMaster(true);
         await passive.setIdleByte(NO_INPUT);

@@ -276,7 +276,7 @@ void vc_mode_run(void)
     /* Starts on its own once the 3DS key is stored and a Game Boy is on the port. */
     gbwrap_init(wrapper_send);
     ldn_wire_set_vc_handler(host_message);
-    ldn_wire_set_capabilities(",vc-host");
+    ldn_wire_set_capabilities(",vc-host,vc-host-room");
     printf("LDN_MODE UDS\n");
     if (!ldn_keys_has_3ds()) printf("VC_STATUS no 3DS key: store it with LDN_KEY %s\n", LDN_KEY_3DS);
     for (;;)

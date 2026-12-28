@@ -59,6 +59,7 @@
 #define UDS_GB_START_PORT 0x08   /* 1.9 on (VC-Adapter board build): the cartridge is on this board's own link port (CONFIG_UDS_LINK_PORT), clocked as PICO */
 #define UDS_GB_START_SELF_PACED 0x10 /* GB-Link merge: with GB_XFER, the host clocks at its own pace as a cartridge does (a page's trade
                                            engine): the wire's rules for such a master (udsWireSetMaster) */
+#define UDS_GB_START_HOST_ROOM 0x20 /* GB-Link merge: start a room the 3DS joins; the extra 4 bytes after GB_START's name are its comm id */
 
 /* Device -> host. */
 #define UDS_EVT_HELLO_ACK 0x81 /* {proto:u8, fw_major:u8, fw_minor:u8, factory_mac[6]}, 1.8 on + {features:u8} */

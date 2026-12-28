@@ -24,7 +24,7 @@ export const VC = {
     GB_RAW: 0x15,     // {mode: 0 disable, 1 arm after table blocks, 2 query pending} -> STATUS
     STATUS: 0x82,     // {request type, result:s32 LE}
     LOG: 0x84,        // {text}
-    GB_STATE: 0x90,   // {room, session (0xFF none), wire phase, generation, channel}
+    GB_STATE: 0x90,   // {room, session (0xFF none), wire phase, generation, channel, comm id, seed, seeded, hosting}
     GB_REPLY: 0x91,   // {the slave's byte, wire phase}
     GB_STATS: 0x92,   // 10 x u32 LE
     GB_PEEKED: 0x94,  // {result (PEEK), the 3DS's unit}
@@ -37,7 +37,8 @@ export const PEEK = { LEFT: 0, ANSWERED: 1, WAITING: 2, NONE: 3, BUSY: 4 };
 export const RAW_MODE = { DISABLE: 0, ENABLE: 1, OUTSTANDING: 2, REPLY: 3, CLEAR: 4 };
 
 // SELF_PACED: the page clocks every transfer at its own pace, as a game does (the trade engine, the emulated game)
-export const GB_START_FLAG = { LOG: 0x01, DETECT: 0x04, SELF_PACED: 0x10 };
+// HOST_ROOM: the board hosts a room the 3DS joins (with its comm id appended to GB_START)
+export const GB_START_FLAG = { LOG: 0x01, DETECT: 0x04, SELF_PACED: 0x10, HOST_ROOM: 0x20 };
 
 // The wrapper's states, as GB_STATE reports them (uds-room.h, uds-session.h, uds-wire.h).
 export const ROOM = { SCAN: 0, AUTH: 1, EAPOL: 2, JOINED: 3 };

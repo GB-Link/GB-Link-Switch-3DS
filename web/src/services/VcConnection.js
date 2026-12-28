@@ -1,7 +1,8 @@
 /**
  * The 3DS as this page's Game Boy, through the ESP32 board: every transfer is one the page clocks and the board passes to the 3DS's
  * end of the cable (VcBoard.startXfer). The trade and battle code reach the 3DS through VcTrading's routines, which call exchange() and peek();
- * the GB-Link adapter's settings have nothing to set here.
+ * the GB-Link adapter's settings have nothing to set here. The UDS room owner fixes the seats: a 3DS joining the board's room is
+ * Player 1, while a 3DS hosting the room the board joins is Player 2.
  */
 
 // The board takes a game's generation from its title (the cartridge header's): any Gen 1 or Gen 2 Virtual Console game links
@@ -13,16 +14,35 @@ export class VcConnection {
         this.isConnected = true;
         this.isNewFirmware = true;
         this.started = false;
+        this.hosted = false;
         this.lastSent = 0xFE;
     }
 
     /**
      * Starts the board's link for a game of generation `gen` (1 or 2), or with 0 for the generation of the 3DS's room, which the
-     * board's 'state' event tells once it has joined it. With `log` the board reports what its link goes through.
+     * board's 'state' event tells once it has joined it. With `log` the board reports what its link goes through. With `hostCommId`
+     * the board instead opens a room with that id for the 3DS to join.
      */
-    async start(gen, { log = false } = {}) {
-        await this.board.startXfer({ title: TITLES[gen], log });
+    async start(gen, { log = false, hostCommId = null } = {}) {
+        const hosting = hostCommId !== null && hostCommId !== undefined;
+        if (hosting && !this.supportsHostRoom) {
+            throw Object.assign(new Error('The board firmware cannot host a 3DS room. Update the board firmware.'), {
+                code: 'host-room-unsupported',
+            });
+        }
+        await this.board.startXfer({ title: TITLES[gen], log, hostCommId: hosting ? hostCommId : null });
+        this.hosted = hosting;
         this.started = true;
+    }
+
+    /** True when the board can open a Virtual Console room for the 3DS to join. */
+    get supportsHostRoom() {
+        return Boolean(this.board?.supportsHostRoom);
+    }
+
+    /** True while this board owns the UDS room; the joined 3DS then plays Player 1. */
+    get hostedByBoard() {
+        return Boolean(this.hosted || this.board?.state?.hosting);
     }
 
     async stop() {

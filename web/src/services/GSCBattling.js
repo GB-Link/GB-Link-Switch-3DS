@@ -12,12 +12,12 @@
  * - WP12: the server's pick of Player 1 when both can and neither prefers
  * - P1R2: Player 1's battle seed (counter + 10 bytes)
  *
- * When neither Game Boy can play Player 1, both play Player 2 and the 10-byte
- * RNG section comes from the server (both players get the identical seed). In
- * a buffered battle where one can, that Game Boy drives the clock and plays
- * Player 1, as on a real cable: its game keeps its own seed, which Player 2's
- * game gets through P1R2, and both games agree on the turn order (speed ties
- * included).
+ * When neither side can play Player 1, both play Player 2 and the 10-byte RNG
+ * section comes from the server (both players get the identical seed). In a
+ * buffered battle where one can, that game plays Player 1: it keeps its own
+ * seed, sends it to Player 2 through P1R2, and both games agree on the turn
+ * order (speed ties included). Cable-clock ownership is tracked separately so
+ * a page that clocks the 3DS can still put the 3DS in either battle seat.
  */
 
 import { GSCTrading } from './GSCTrading.js?v=108';
@@ -114,8 +114,12 @@ export class GSCBattling extends GSCTrading {
         this.battleBaseSections = null;
         this.battleTurnTimeS = options.battleTurnTime ?? 30;
 
-        // Player 1 / Player 2 (decided before the game links)
+        // Player 1 / Player 2 (decided before the game links). `isDeviceMaster`
+        // describes the cable transport; `isPlayer1` is the battle seat and may
+        // differ for a page that clocks a 3DS assigned to Player 1.
         this.isP1P2BattleMode = false;
+        this._canBeMaster = typeof options.canBeMaster === 'boolean' ? options.canBeMaster : null;
+        this._isPlayer1 = null;
         this.peerCanBeMaster = null;
         this.peerPrefersMaster = null;
         this.hasSentFll = false;
@@ -365,12 +369,25 @@ export class GSCBattling extends GSCTrading {
     // ==================== PLAYER 1 / PLAYER 2 ====================
 
     get canBeMaster() {
-        return !!this.usb?.passiveLink;
+        return this._canBeMaster ?? !!this.usb?.passiveLink;
     }
 
     // The GB-Link adapter and the emulator have no preference: the server picks between two that can
     get prefersMaster() {
         return false;
+    }
+
+    /** Whether this game is playing Player 1, independently of who owns the cable clock. */
+    get isPlayer1() {
+        return this._isPlayer1 ?? this.isDeviceMaster;
+    }
+
+    /** Applies the negotiated seat to a passive Game Boy transport. A VC's seat is fixed by its UDS room role. */
+    async setPlayer1(player1) {
+        const on = Boolean(player1);
+        this._isPlayer1 = on;
+        const link = this.usb?.passiveLink;
+        if (link && link.master !== on) await link.setMaster(on);
     }
 
     sendDataTransmitterInfo() {
@@ -433,7 +450,7 @@ export class GSCBattling extends GSCTrading {
             master = await this.getWhoIsP1();
             if (master === null) throw new Error('The server never said which player is Player 1');
         }
-        if (master && !this.isDeviceMaster) await this.usb.passiveLink.setMaster(true);
+        await this.setPlayer1(master);
     }
 
     // ==================== VERSION CHECK / NEGOTIATION TAIL ====================
@@ -509,7 +526,7 @@ export class GSCBattling extends GSCTrading {
             }
         }
 
-        if (isValid && this.isP1P2BattleMode && !this.isDeviceMaster) {
+        if (isValid && this.isP1P2BattleMode && !this.isPlayer1) {
             this.log("Waiting for Player 1 to send the battle seed...");
             this.lastRandom = await this.getP1RandomData();
             if (!this.lastRandom) {
@@ -524,7 +541,7 @@ export class GSCBattling extends GSCTrading {
 
         const randomData = await this.readSection(0, this.lastRandom, true);
         // Player 1's game keeps its own seed: send it to Player 2 at once
-        if (isValid && this.isP1P2BattleMode && this.isDeviceMaster) {
+        if (isValid && this.isP1P2BattleMode && this.isPlayer1) {
             this.lastRandom = new Uint8Array(randomData);
             this.sendP1RandomData(this.lastRandom);
         }
@@ -600,7 +617,7 @@ export class GSCBattling extends GSCTrading {
             }
             // Player 2 sends its data before it uses Player 1's: Player 1 only starts the
             // battle that sends its seed once it has Player 2's data
-            if (peerFll && this.isP1P2BattleMode && !this.isDeviceMaster && !this.hasSentFll) {
+            if (peerFll && this.isP1P2BattleMode && !this.isPlayer1 && !this.hasSentFll) {
                 this.log("Found Player 1's data, but ours hasn't gone out yet. Battling the ghost party first so Player 1 gets it...");
                 this.storedPeerFll = peerFll;
                 peerFll = null;
@@ -1228,6 +1245,7 @@ export class GSCBattling extends GSCTrading {
         this.hasSentFll = false;
         this.storedPeerFll = null;
         this.isP1P2BattleMode = false;
+        this._isPlayer1 = null;
 
         // Every session starts with the adapter driving the clock, except in a room the Game Boy entered driving it
         if (!this.inRoom) await this.usb.passiveLink?.setMaster(false);
@@ -1276,7 +1294,7 @@ export class GSCBattling extends GSCTrading {
         }
         if (this.stopTrade) return;
 
-        this.log(`Starting the battle as Player ${this.isDeviceMaster ? 1 : 2}.`);
+        this.log(`Starting the battle as Player ${this.isPlayer1 ? 1 : 2}.`);
         if (!this.isP1P2BattleMode) {
             this.log("[WARN] Both games play Player 2 in this battle, so the turn order can come out differently in the two games (a tie in Speed, for example).");
         }

@@ -438,12 +438,17 @@ export function useVcForTrade(trading, link, gen, { game: entered = null } = {})
 }
 
 /**
- * Puts a battle (GSCBattling, RBYBattling) on the 3DS. `link`: the board (useVcLink). Its game is Player 2, as it is to any game that
- * clocks it; the other player's game plays Player 1 when it can. `game`: enterVcCableClub's, when the 3DS is already in the Colosseum.
+ * Puts a battle (GSCBattling, RBYBattling) on the 3DS. `link`: the board (useVcLink). The UDS room owner fixes its seat: a 3DS
+ * joining the board's room is Player 1 (`canBePlayer1`), while a 3DS hosting the room is Player 2. `game`: enterVcCableClub's,
+ * when the 3DS is already in the Colosseum.
  */
-export function useVcForBattle(battling, link, gen, { game: entered = null } = {}) {
+export function useVcForBattle(battling, link, gen, {
+    game: entered = null,
+    canBePlayer1 = false,
+} = {}) {
     const vc = useVcLink(battling, link, gen, ROOM.BATTLE, entered);
     const { game, high } = vc;
+    battling._canBeMaster = Boolean(canBePlayer1);
     battling.canDropCommands = false;
     battling.isBuffered = true;
     battling.endBattle = async () => {};

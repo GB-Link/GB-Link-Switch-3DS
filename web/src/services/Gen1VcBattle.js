@@ -10,12 +10,14 @@
  * that real party to the Game Boy. The cartridge thus enters an ordinary link
  * battle. The VC enters the trigger and waits in the universal loader; the
  * module then streams a banked SRAM overlay that restores the stock BattleRandom
- * implementation, using the shared link list. The two battle protocols then run
- * their normal buffered turn relay.
+ * implementation, using the shared link list. Either game can be Player 1: the
+ * Player 1 list is captured first, forwarded to the other game, and restored
+ * with the role-specific setup image. The two battle protocols then run their
+ * normal buffered turn relay.
  */
 
 import { GEN1_COLOSSEUM_PROFILES, GEN1_UNIVERSAL_LOADER } from './Gen1BattlePayload.js?v=112';
-import { gen1VcProfilesForTitle } from './Gen1VcBattlePayload.js?v=129';
+import { gen1VcProfilesForTitle } from './Gen1VcBattlePayload.js?v=130';
 import { wirePartyForCartridge } from './Gen1CartBattle.js?v=112';
 import { RBYUtils } from './RBYUtils.js?v=108';
 import { sleep } from './Timers.js?v=108';
@@ -202,16 +204,19 @@ const writePhases = (name, address, data, bank = null) => {
  * Each write is padded around its command, payload and status so the slow VC
  * serial loop cannot overflow while setup or a page copy is running.
  */
-export function buildVcProfilePhases(profile, gameBoyParty, sharedRandomList) {
+export function buildVcProfilePhases(profile, gameBoyParty, sharedRandomList, vcPlayer = 2) {
     if (!profile) throw new Error('No VC battle payload was selected.');
     if (!validPartyCount(gameBoyParty)) throw new Error('The Game Boy party is not a valid 418-byte party.');
     if (!sharedRandomList || sharedRandomList.length !== 10) {
-        throw new Error('The Game Boy random list is not ten bytes.');
+        throw new Error('The shared random list is not ten bytes.');
     }
+    if (vcPlayer !== 1 && vcPlayer !== 2) throw new Error(`Unknown VC player ${vcPlayer}.`);
+    const setup = vcPlayer === 1 ? profile.setupP1 : profile.setup;
+    if (!setup?.length) throw new Error(`The ${profile.name ?? profile.id} VC profile has no Player ${vcPlayer} setup.`);
     const randomListBytes = Uint8Array.from(sharedRandomList);
     const phases = [];
     phases.push(...writePhases('setup-map', profile.setupMapAddress, Uint8Array.of(0xf0)));
-    phases.push(...writePhases('setup', profile.setupAddress, profile.setup));
+    phases.push(...writePhases('setup', profile.setupAddress, setup));
     phases.push({
         name: 'setup-exec',
         kind: 'exec',
@@ -245,16 +250,16 @@ export function buildVcProfilePhases(profile, gameBoyParty, sharedRandomList) {
 }
 
 /** Builds the profile-specific setup, party, page, runtime, exit, and launch stream. */
-export function buildVcProfileStream(profile, gameBoyParty, sharedRandomList) {
-    return concat(...buildVcProfilePhases(profile, gameBoyParty, sharedRandomList).map((phase) => phase.bytes));
+export function buildVcProfileStream(profile, gameBoyParty, sharedRandomList, vcPlayer = 2) {
+    return concat(...buildVcProfilePhases(profile, gameBoyParty, sharedRandomList, vcPlayer).map((phase) => phase.bytes));
 }
 
 /** Builds the complete raw stream: loader boot, ROM checksum probe, then the selected profile. */
-export function buildVcLoaderStream(profile, gameBoyParty, pendingByte, sharedRandomList) {
+export function buildVcLoaderStream(profile, gameBoyParty, pendingByte, sharedRandomList, vcPlayer = 2) {
     return concat(
         buildVcLoaderPrologue(pendingByte),
         buildVcRomReadStream(VC_ROM_CHECKSUM_ADDRESS, VC_ROM_CHECKSUM_LENGTH),
-        buildVcProfileStream(profile, gameBoyParty, sharedRandomList),
+        buildVcProfileStream(profile, gameBoyParty, sharedRandomList, vcPlayer),
     );
 }
 
@@ -270,9 +275,6 @@ export class Gen1VcBattle {
     }) {
         if (!vcLink?.armRaw || !vcLink?.exchangeRaw) throw new Error('The 3DS link has no raw payload transport.');
         if (!vcProtocol || !gbProtocol) throw new Error('The Gen 1 battle protocols are missing.');
-        if (!gbProtocol.usb?.passiveLink) {
-            throw new Error('A Gen 1 battle with a stock cartridge needs GB-Link passive mode (firmware 3.0 or newer).');
-        }
         this.vcLink = vcLink;
         this.vc = vcProtocol;
         this.gb = gbProtocol;
@@ -387,12 +389,47 @@ export class Gen1VcBattle {
     async _gbSection(index, source) {
         const length = SECTION_LENGTHS[index];
         const fillers = this.gb.SECTION_FILLERS?.[index] || {};
+        const bytes = Uint8Array.from(source);
+        this.log(`Game Boy section ${index}: sending ${length} normalized bytes to the cartridge`);
+        if (!this.gb.isDeviceMaster) {
+            return this.gb.readSection(index, bytes, true);
+        }
         this.gb.prepareChecksForSection?.();
         const checker = this.gb.getSectionChecker(index, true);
-        this.log(`Game Boy section ${index}: sending ${length} normalized bytes to the cartridge`);
         return this.gb.exchangeSectionAsFollower(
-            index, length, fillers, Uint8Array.from(source), checker, FD,
+            index, length, fillers, bytes, checker, FD,
         );
+    }
+
+    /** Keeps an active Game Boy clocked with no-input units while the 3DS runs its loader. */
+    async _withGbClock(work) {
+        if (this.gb.isDeviceMaster || typeof this.gb.exchangeByte !== 'function') return work();
+        let running = true;
+        let failure = null;
+        const pump = (async () => {
+            while (running && !this._stopped()) {
+                try {
+                    await this.gb.exchangeByte(NO_INPUT);
+                } catch (error) {
+                    if (!this._stopped() && !error?.isStop) failure = error;
+                    break;
+                }
+                await sleep(16);
+            }
+        })();
+        let result;
+        let error = null;
+        try {
+            result = await work();
+        } catch (caught) {
+            error = caught;
+        } finally {
+            running = false;
+            await pump;
+        }
+        if (error) throw error;
+        if (failure) throw failure;
+        return result;
     }
 
     async _run() {
@@ -400,36 +437,51 @@ export class Gen1VcBattle {
         if (!this.triggerProfile) throw new Error(`Gen 1 language ${this.language} has no Colosseum trigger.`);
         this._status('gb', 'Both games are at the Colosseum table', 'Exchanging the real parties once.', 'active');
         await this._waitForTable();
-        if (!this.gb.isDeviceMaster) {
-            throw new Error('The Game Boy must drive the link clock so its random list seeds the VC game.');
+        const vcPlayer = this.vc.isPlayer1 ? 1 : 2;
+        if ((vcPlayer === 1) === Boolean(this.gb.isDeviceMaster)) {
+            throw new Error('A Gen 1 battle needs one game as Player 1 and the other as Player 2.');
         }
 
-        // The Game Boy is Player 1. Its generated random list is authoritative;
-        // feed it to the VC follower in section 0.
+        // Section 0 carries the shared ten-byte list. Whichever game is Player 1
+        // generated it: capture the VC's list before seeding the Game Boy P2, or
+        // let a Game Boy P1 send its list to the VC follower.
         const zeroRandom = new Uint8Array(10);
-        const gbRandom = new Uint8Array(await this._gbSection(0, zeroRandom));
-        if (gbRandom.length !== 10) throw new Error('The Game Boy did not send a ten-byte random list.');
-        this.log(`Game Boy random list: ${Array.from(gbRandom, (byte) => byte.toString(16).padStart(2, '0')).join(' ')}`);
-        this.log('3DS section 0: forwarding the Game Boy random list');
-        await this.vc.readVcSectionRaw(0, gbRandom, true);
+        let sharedRandom;
+        if (vcPlayer === 1) {
+            this.log('3DS section 0: capturing the VC Player 1 random list');
+            sharedRandom = new Uint8Array(await this.vc.readVcSectionRaw(0, zeroRandom, true));
+            if (sharedRandom.length !== 10) throw new Error('The 3DS did not send a ten-byte random list.');
+            this.log(`3DS random list: ${Array.from(sharedRandom, (byte) => byte.toString(16).padStart(2, '0')).join(' ')}`);
+            this.log('Game Boy section 0: seeding Player 2 with the VC Player 1 list');
+            await this._gbSection(0, sharedRandom);
+        } else {
+            sharedRandom = new Uint8Array(await this._gbSection(0, zeroRandom));
+            if (sharedRandom.length !== 10) throw new Error('The Game Boy did not send a ten-byte random list.');
+            this.log(`Game Boy random list: ${Array.from(sharedRandom, (byte) => byte.toString(16).padStart(2, '0')).join(' ')}`);
+            this.log('3DS section 0: forwarding the Game Boy random list');
+            await this.vc.readVcSectionRaw(0, sharedRandom, true);
+        }
 
         // Give the VC the language ACE trigger where the peer party belongs. It
         // still returns its own real party and patch list while doing so.
         const triggerWire = Uint8Array.from(this.triggerProfile.party);
         const triggerPatches = new Uint8Array(197);
         RBYUtils.createPatchesData(triggerWire, triggerPatches, false);
-        this._status('vc', 'Preparing the 3DS RNG bridge…', 'The trigger is being sent through the Colosseum table.', 'active');
-        this.log('3DS section 1: sending the Colosseum ACE trigger party');
-        const vcRawParty = new Uint8Array(await this.vc.readVcSectionRaw(1, triggerWire, false));
-        this.log('3DS section 2: requesting the party patch list');
-        const vcRawPatches = new Uint8Array(await this.vc.readVcSectionRaw(2, triggerPatches, false));
+        let vcRawParty;
+        let vcRawPatches;
+        await this._withGbClock(async () => {
+            this._status('vc', 'Preparing the 3DS RNG bridge…', 'The trigger is being sent through the Colosseum table.', 'active');
+            this.log('3DS section 1: sending the Colosseum ACE trigger party');
+            vcRawParty = new Uint8Array(await this.vc.readVcSectionRaw(1, triggerWire, false));
+            this.log('3DS section 2: requesting the party patch list');
+            vcRawPatches = new Uint8Array(await this.vc.readVcSectionRaw(2, triggerPatches, false));
 
-        // A Gen 1 VC room advertises the language family, not the game: English
-        // Red, Blue and Yellow can all host under 0x1710. Identify this ROM
-        // through the resident loader before allowing the Game Boy into battle
-        // or writing a game-specific overlay.
-        this._status('vc', 'Identifying the 3DS VC game…', 'Checking the ROM before loading the RNG bridge.', 'active');
-        await this._beginVcPayload();
+            // A Gen 1 VC room advertises the language family, not the game: English
+            // Red, Blue and Yellow can all host under 0x1710. Identify this ROM
+            // through the resident loader before writing a game-specific overlay.
+            this._status('vc', 'Identifying the 3DS VC game…', 'Checking the ROM before loading the RNG bridge.', 'active');
+            await this._beginVcPayload();
+        });
 
         // The Game Boy receives the real VC party and enters its ordinary link
         // battle with the stock ten-byte list.
@@ -444,16 +496,16 @@ export class Gen1VcBattle {
         if (!validPartyCount(vcParty)) throw new Error('The 3DS party could not be decoded.');
         if (!validPartyCount(gbParty)) throw new Error('The Game Boy party could not be decoded.');
 
-        this.vc.fedSections[0] = new Uint8Array(gbRandom);
-        this.gb.fedSections[0] = new Uint8Array(zeroRandom);
+        this.vc.fedSections[0] = new Uint8Array(vcPlayer === 1 ? zeroRandom : sharedRandom);
+        this.gb.fedSections[0] = new Uint8Array(vcPlayer === 1 ? sharedRandom : zeroRandom);
         this.vc.fedSections[1] = new Uint8Array(gbRawParty);
         this.vc.fedSections[2] = new Uint8Array(gbRawPatches);
 
         this._status('vc', 'Loading the VC RNG bridge…', 'The 3DS is installing the link-list BattleRandom overlay.', 'active');
-        await this._finishVcPayload(gbParty, gbRandom);
+        await this._withGbClock(() => this._finishVcPayload(gbParty, sharedRandom, vcPlayer));
         this._status('vc', 'In battle', 'Choose moves on the 3DS; the Game Boy chooses on its own screen.', 'good');
         this._status('gb', 'In battle', 'Choose moves on the Game Boy.', 'good');
-        return { random: gbRandom, vcParty, gbParty };
+        return { random: sharedRandom, vcParty, gbParty };
     }
 
     async _exchangeRaw(bytes, { settle = true } = {}) {
@@ -619,11 +671,11 @@ export class Gen1VcBattle {
         throw new Error(`The 3DS did not reach the Colosseum ACE loader after ${polls} idle polls. No VC overlay was installed.`);
     }
 
-    async _finishVcPayload(gameBoyParty, sharedRandomList) {
+    async _finishVcPayload(gameBoyParty, sharedRandomList, vcPlayer = 2) {
         if (!this.profile) throw new Error('The 3DS VC game was not identified.');
-        this.log(`installing the ${this.profile.name} VC payload (${this.profile.overlay.length} bytes)`);
+        this.log(`installing the ${this.profile.name} VC Player ${vcPlayer} payload (${this.profile.overlay.length} bytes)`);
         this.log(`3DS VC shared random list: ${Array.from(sharedRandomList, (byte) => byte.toString(16).padStart(2, '0')).join(' ')}`);
-        const phases = buildVcProfilePhases(this.profile, gameBoyParty, sharedRandomList);
+        const phases = buildVcProfilePhases(this.profile, gameBoyParty, sharedRandomList, vcPlayer);
         try {
             for (const phase of phases) {
                 if (phase.kind === 'write' || phase.clear === true

@@ -183,6 +183,9 @@ static unsigned s_exchanges;
    other channels while nobody joins (hosting_look). */
 static struct {
     bool on;
+    bool page;           /* GB-Link merge: the page asked for this room; keep it open until that page stops */
+    uint8_t gen;
+    uint32_t comm_id;
     uint32_t leave_ms;
     bool leave_resent;
     uint32_t asked_ms;   /* a station last sent the room a frame of its own: a join under way */
@@ -369,7 +372,7 @@ static struct {
     uint8_t rx[PICO_MAX_PAYLOAD];
 } s_pico;
 
-static uint8_t s_reported[14]; /* GB-Link merge: + the joined room's comm id, the session's battle seed */
+static uint8_t s_reported[15]; /* GB-Link merge: + the joined room's comm id, the session's battle seed, and whether the board hosts */
 static uint32_t s_last_stats_ms;
 
 /* The screen's copy (gbwrap_get_status), written by the wrapper task. */
@@ -497,6 +500,7 @@ static void air_remember_host(const uint8_t *mac, uint8_t channel, const struct 
 /* The room has sent its first frame to a host: tune to its channel, watch its address and make the data key. */
 static bool air_choose_host(const uint8_t *mac)
 {
+    if (s_hosting.page) return false; /* an explicit page host never follows a 3DS room away */
     struct air_host *known = air_find_host(mac);
     if (!known) return false;
     hosting_stop(); /* GB-Link merge: a room of the cartridge's generation turned up before any 3DS joined the board's own */
@@ -540,7 +544,7 @@ static void air_rx(const uint8_t *event, size_t event_length)
     const uint8_t *a1 = &m[4], *a2 = &m[10];
 
     if (type == 0 && subtype == 8) { /* beacon */
-        if (!memcmp(a2, s_mac, 6) || (s_hosting.on && s_session_active)) return; /* GB-Link merge: hosting, with a 3DS joined */
+        if (!memcmp(a2, s_mac, 6) || (s_hosting.on && (s_session_active || s_hosting.page))) return; /* GB-Link merge: hosting */
         struct UDSRoomHost info;
         memset(&info, 0, sizeof(info));
         if (length >= UDS_80211_HEADER + 12 && udsRoomParseBeacon(m + UDS_80211_HEADER, length - UDS_80211_HEADER, &info)) {
@@ -786,7 +790,7 @@ static void room_watch_refusal(void)
 
 static void joiner_poll(void)
 {
-    udsRoomPoll(&s_room, s_now);
+    if (!(s_hosting.on && s_hosting.page)) udsRoomPoll(&s_room, s_now);
     room_watch_refusal(); /* GB-Link merge */
     if (hosting_poll()) return; /* GB-Link merge: the board's own room instead */
     if (udsWireGeneration(&s_wire) == 2 && s_session_active && s_session->hostLeaving) {
@@ -1584,7 +1588,7 @@ static void hosting_pia(const uint8_t *payload, size_t size)
     if (s_session_active) session_receive(payload, size); /* diagnostic (to be removed): timed */
 }
 
-static void hosting_start(void)
+static bool hosting_start_room(uint8_t gen, uint32_t comm_id, bool page)
 {
     static const struct uds_host_hooks hooks = {
         .transmit = hosting_transmit,
@@ -1594,14 +1598,13 @@ static void hosting_start(void)
         .pia = hosting_pia,
         .note = hosting_note,
     };
-    const uint8_t gen = cart_first_gen_of(s_cf.answer);
-    if (radio_set_channel(HOST_CHANNEL) != ESP_OK) return;
+    if (radio_set_channel(HOST_CHANNEL) != ESP_OK) return false;
     s_air.channel = HOST_CHANNEL;
     s_air.have_host = false;
     radio_set_watch((const uint8_t[6]){0, 0, 0, 0, 0, 0});
     struct uds_host_network network = {
         .channel = HOST_CHANNEL,
-        .comm_id = gen == 1 ? HOST_COMM_GEN1 : s_cf.menu == GEN2_COLOSSEUM ? HOST_COMM_GEN2_COLOSSEUM : HOST_COMM_GEN2,
+        .comm_id = comm_id,
         .passphrase = kPassphrase,
         .passphrase_length = sizeof(kPassphrase),
         .slot_key = s_air.slot_key,
@@ -1609,12 +1612,30 @@ static void hosting_start(void)
     memcpy(network.mac, s_mac, sizeof(network.mac));
     memcpy(network.name, s_name, sizeof(network.name));
     uds_host_start(&network, &hooks);
-    if (!uds_host_running()) return;
+    if (!uds_host_running()) return false;
     s_hosting.on = true;
+    s_hosting.page = page;
+    s_hosting.gen = gen;
+    s_hosting.comm_id = comm_id;
     s_hosting.look_ms = s_now;
     udsCableSetFirstUnit(&s_wire.cable, HOST_FIRST_UNIT);
-    logf_host("cartridge: no room found; the board hosts a Gen %u room%s", gen,
-              gen == 1 ? "" : s_cf.menu == GEN2_COLOSSEUM ? " (the Colosseum)" : " (the Trade Center)");
+    if (page) {
+        udsWireSetGeneration(&s_wire, gen);
+        udsWireSetFamily(&s_wire, (uint8_t)room_family(comm_id));
+        udsWireSetMaster(&s_wire, false);
+        logf_host("host: the board hosts the page's Gen %u room (comm id %08lx)", gen, (unsigned long)comm_id);
+    } else {
+        logf_host("cartridge: no room found; the board hosts a Gen %u room%s", gen,
+                  gen == 1 ? "" : s_cf.menu == GEN2_COLOSSEUM ? " (the Colosseum)" : " (the Trade Center)");
+    }
+    return true;
+}
+
+static void hosting_start(void)
+{
+    const uint8_t gen = cart_first_gen_of(s_cf.answer);
+    const uint32_t comm_id = gen == 1 ? HOST_COMM_GEN1 : s_cf.menu == GEN2_COLOSSEUM ? HOST_COMM_GEN2_COLOSSEUM : HOST_COMM_GEN2;
+    (void)hosting_start_room(gen, comm_id, false);
 }
 
 static void hosting_stop(void)
@@ -1639,6 +1660,7 @@ static void hosting_stop(void)
 static void hosting_look(void)
 {
     static const uint8_t kOthers[2] = {1, 11};
+    if (s_hosting.page) return;
     if (s_hosting.looking) {
         if (s_now - s_hosting.look_ms < HOST_LOOK_MS) return;
         s_hosting.looking = false;
@@ -1673,7 +1695,7 @@ static bool hosting_poll(void)
         return s_hosting.on;
     }
     if (!s_session_active) {
-        if (s_cf.gen) return true;
+        if (s_cf.gen || s_hosting.page) return true;
         hosting_stop(); /* the cartridge is at a receptionist again, and tells its generation anew */
         logf_host("cartridge: the board's room is closed");
         return false;
@@ -1922,15 +1944,16 @@ static void report_state(void)
     if (!s_host) return; /* on its own the board has nobody to tell (a write with no host reading would hold the task) */
     /* GB-Link merge: the room's comm id, which tells its game's generation and language, and for Gen 2 the Trade Center or the
        Colosseum (hosting_start) */
-    const uint32_t comm_id = s_air.have_host ? s_air.host.comm_id : 0;
+    const uint32_t comm_id = s_hosting.on ? s_hosting.comm_id : s_air.have_host ? s_air.host.comm_id : 0;
     /* GB-Link merge: the session's battle seed, by which a 3DS's Gen 1 game draws its battles' random numbers (uds-session.h): a
        host that runs the game itself (a page's emulator) draws the same */
     uint32_t seed = 0;
     const bool seeded = s_session_active && udsSessionSeed(s_session, &seed);
-    uint8_t state[14] = {(uint8_t)s_room.state, s_session_active ? (uint8_t)s_session->state : 0xFF, (uint8_t)s_wire.phase,
+    const uint8_t room_state = s_hosting.on ? (s_session_active ? UDS_ROOM_JOINED : UDS_ROOM_SCAN) : (uint8_t)s_room.state;
+    uint8_t state[15] = {room_state, s_session_active ? (uint8_t)s_session->state : 0xFF, (uint8_t)s_wire.phase,
                          (uint8_t)udsWireGeneration(&s_wire), s_air.channel, (uint8_t)comm_id, (uint8_t)(comm_id >> 8),
                          (uint8_t)(comm_id >> 16), (uint8_t)(comm_id >> 24), (uint8_t)seed, (uint8_t)(seed >> 8),
-                         (uint8_t)(seed >> 16), (uint8_t)(seed >> 24), seeded};
+                         (uint8_t)(seed >> 16), (uint8_t)(seed >> 24), seeded, s_hosting.on};
     if (memcmp(state, s_reported, sizeof(state))) {
         memcpy(s_reported, state, sizeof(state));
         s_send(UDS_EVT_GB_STATE, 0, state, sizeof(state));
@@ -2243,9 +2266,10 @@ static int32_t begin_wrapper(const struct gb_game *game, bool host, bool trace, 
 }
 
 /* GB_START {flags:u8 (bit 0: send the wrapper's log, bit 1: Pico, bit 2: detect the generation, bit 3: the link port, bit 4: a
- * self-paced host), title[16] (the cartridge header's, 0x134), name[20] (UTF-16LE, 10 words)}. A wrapper the board started on its own
- * gives way. Detected, the generation is the cartridge's first sync's behind a Pico, and a self-paced host's is the room's
- * (GB-Link merge), in GB_STATE once the board has joined it. */
+ * self-paced host, bit 5: host a room for the 3DS to join), title[16] (the cartridge header's, 0x134), name[20] (UTF-16LE, 10 words),
+ * then a u32 comm id when bit 5 is set}. A wrapper the board started on its own gives way. Detected, the generation is the
+ * cartridge's first sync's behind a Pico, and a self-paced host's is the room's (GB-Link merge), in GB_STATE once the board has joined
+ * or opened it. */
 static int32_t start_wrapper(const struct request *request)
 {
     stop_wrapper();
@@ -2255,6 +2279,14 @@ static int32_t start_wrapper(const struct request *request)
     if (port && !linkport_enabled()) return ESP_ERR_INVALID_STATE; /* built without CONFIG_UDS_LINK_PORT */
     const bool pico = port || (flags & UDS_GB_START_PICO);
     const bool self_paced = !pico && (flags & UDS_GB_START_SELF_PACED);
+    const bool host_room = self_paced && (flags & UDS_GB_START_HOST_ROOM);
+    uint32_t host_comm_id = 0;
+    if (host_room) {
+        if (request->length < 1 + 16 + 20 + 4) return ESP_ERR_INVALID_SIZE;
+        host_comm_id = (uint32_t)request->data[37] | ((uint32_t)request->data[38] << 8) |
+                       ((uint32_t)request->data[39] << 16) | ((uint32_t)request->data[40] << 24);
+        if (!room_generation(host_comm_id)) return ESP_ERR_INVALID_ARG;
+    }
     const struct gb_game *game = NULL;
     if ((pico || self_paced) && (flags & UDS_GB_START_DETECT)) { /* GB-Link merge: self_paced */
         game = &kCartridge;
@@ -2276,9 +2308,21 @@ static int32_t start_wrapper(const struct request *request)
     }
     s_host_claimed = true;
     memset(&s_cf, 0, sizeof(s_cf)); /* GB-Link merge: a host's wrapper starts as before */
-    const int32_t started = begin_wrapper(game, true, flags & UDS_GB_START_LOG, pico, port ? PICO_AT_PORT : PICO_AT_HOST, name);
+    int32_t started = begin_wrapper(game, true, flags & UDS_GB_START_LOG, pico, port ? PICO_AT_PORT : PICO_AT_HOST, name);
     /* GB-Link merge: a host that clocks at its own pace, as a cartridge does (a page's trade engine), gets the wire's rules for one */
-    if (started == ESP_OK && self_paced) udsWireSetMaster(&s_wire, true);
+    if (started == ESP_OK && self_paced) {
+        const uint8_t host_gen = (uint8_t)room_generation(host_comm_id);
+        const uint8_t game_gen = game == &kCartridge ? 0 : game->gen2 ? 2 : 1;
+        if (host_room && game_gen && host_gen != game_gen) {
+            stop_wrapper();
+            return ESP_ERR_INVALID_ARG;
+        }
+        udsWireSetMaster(&s_wire, !host_room);
+        if (host_room && !hosting_start_room(host_gen, host_comm_id, true)) {
+            stop_wrapper();
+            started = ESP_ERR_INVALID_STATE;
+        }
+    }
     return started;
 }
 

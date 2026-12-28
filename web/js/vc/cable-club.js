@@ -8,7 +8,7 @@
  * Resolves with { choice, game } once both consoles have left the menu the same way (game: the 3DS's, for its session in the room),
  * with { mixed: { vc, gb } } when the two picked different ways at the same moment, or with null once stopped.
  */
-export async function meetAtLinkMenu(m, board, gbLink, { stopped, onPick = null }) {
+export async function meetAtLinkMenu(m, board, gbLink, { stopped, onPick = null, forceActive = false }) {
     let vcPick = null;
     let gbPick = null;
     let failed = false;
@@ -25,6 +25,7 @@ export async function meetAtLinkMenu(m, board, gbLink, { stopped, onPick = null 
         m.enterRbyCableClub(gbLink, {
             stopped: over,
             pick: () => vcPick,
+            forceActive,
             onPick: (selection) => {
                 first('Game Boy', selection);
                 gbPick = selection;

@@ -1,13 +1,15 @@
 /**
  * An ESP32 board with the GB-Link Switch LDN firmware, in its 3DS mode: it joins the 3DS's Virtual Console room over local
- * wireless (with the 3DS key it keeps) and stands in for the 3DS's end of a link cable. The page drives that cable over WebSerial:
+ * wireless, or hosts one for it, and stands in for the 3DS's end of a link cable. The page drives that cable over WebSerial:
  *  - startXfer(): the page clocks every transfer, as a Game Boy that is the master (the trade and battle code: pool, online; the
  *    emulated game, VcEmulatorLink).
+ *  - startXfer({hostCommId}): opens a room for the 3DS to join. The 3DS is then Player 1 and the page/Game Boy Player 2; joining a
+ *    3DS-hosted room leaves the 3DS Player 2.
  * Events: 'state' {room, session, phase, gen, channel, commId (the room joined, 0 before; null before firmware 2.3.1), seeds (the
- * firmware tells the session's battle seed, 2.3.5 on), seed (VcBattleRandom's, null while the session has none)}, 'log' (text),
- * 'stats', 'disconnected'.
+ * firmware tells the session's battle seed, 2.3.5 on), seed (VcBattleRandom's, null while the session has none), hosting (the board
+ * owns the room)}, 'log' (text), 'stats', 'disconnected'.
  */
-import { KIND, VC, GB_START_FLAG, FrameDecoder, buildFrame } from './VcWire.js?v=108';
+import { KIND, VC, GB_START_FLAG, FrameDecoder, buildFrame } from './VcWire.js?v=109';
 import { setTimer, clearTimer } from './Timers.js?v=108';
 
 // Native USB Serial/JTAG (C6, S3, C3), then dev-board USB-UART bridges (CP210x, CH34x, FTDI).
@@ -52,6 +54,7 @@ export class VcBoard extends EventTarget {
         this.attached = false;
         this.readEnded = false;
         this.hello = '';
+        this.capabilities = new Set();
         this.info = null;
         this.mode = null;
         this.state = null;
@@ -85,7 +88,7 @@ export class VcBoard extends EventTarget {
                 throw boardError('no-3ds-mode', 'This board\'s firmware has no 3DS mode. Update it on the Switch page, then connect again.');
             }
         }
-        if (!/(^|,)vc-host(,|$)/.test(this.hello.split(' ')[3] ?? '')) {
+        if (!this.capabilities.has('vc-host')) {
             throw boardError('old-firmware', 'This board\'s firmware is too old for the 3DS here. Update it on the Switch page, then connect again.');
         }
     }
@@ -148,6 +151,7 @@ export class VcBoard extends EventTarget {
         }
         if (!hello) throw boardError('no-firmware', 'No GB-Link firmware answered on this port.');
         this.hello = hello;
+        this.capabilities = new Set((hello.split(' ')[3] ?? '').split(',').filter(Boolean));
         this.session = ((Date.now() & 0x7fffffff) | 1) >>> 0;
         await this.command(`LDN_BEGIN ${this.session.toString(16).padStart(8, '0')}`, 2000, true);
         const info = await this.command('LDN_INFO', 2000, true);
@@ -221,7 +225,8 @@ export class VcBoard extends EventTarget {
                     const commId = body.length >= 9 ? new DataView(body.buffer, body.byteOffset + 5, 4).getUint32(0, true) : null;
                     const seeds = body.length >= 14;
                     const seed = seeds && body[13] ? new DataView(body.buffer, body.byteOffset + 9, 4).getUint32(0, true) : null;
-                    this.state = { room: body[0], session: body[1], phase: body[2], gen: body[3], channel: body[4], commId, seeds, seed };
+                    const hosting = body.length >= 15 && body[14] !== 0;
+                    this.state = { room: body[0], session: body[1], phase: body[2], gen: body[3], channel: body[4], commId, seeds, seed, hosting };
                     this._emit('state', this.state);
                 }
                 break;
@@ -320,8 +325,14 @@ export class VcBoard extends EventTarget {
         });
     }
 
-    async _start(flags, title, name) {
-        const payload = new Uint8Array(1 + 16 + 20);
+    /** The board can host a Virtual Console room that the 3DS joins. */
+    get supportsHostRoom() {
+        return this.capabilities.has('vc-host-room');
+    }
+
+    async _start(flags, title, name, hostCommId = null) {
+        const hosting = hostCommId !== null && hostCommId !== undefined;
+        const payload = new Uint8Array(1 + 16 + 20 + (hosting ? 4 : 0));
         payload[0] = flags;
         const titleBytes = new TextEncoder().encode(title || '').subarray(0, 16);
         payload.set(titleBytes, 1);
@@ -331,6 +342,7 @@ export class VcBoard extends EventTarget {
             payload[17 + 2 * i] = code & 0xff;
             payload[18 + 2 * i] = code >> 8;
         });
+        if (hosting) new DataView(payload.buffer).setUint32(37, hostCommId >>> 0, true);
         const reply = await this._request(VC.GB_START, VC.STATUS, payload, 3000);
         const result = new DataView(reply.buffer, reply.byteOffset, reply.byteLength).getInt32(1, true);
         if (result !== 0) {
@@ -347,13 +359,19 @@ export class VcBoard extends EventTarget {
     }
 
     /**
-     * The page is the cable's master. `title`: a cartridge header title the board knows (POKEMON RED, POKEMON_GLD, PM_CRYSTAL...),
-     * which tells it the generation. No title: the 3DS's room the board joins tells it, in a 'state' event (firmware 2.3.1 on).
-     * `name`: what the 3DS sees as the player's name.
+     * The page drives the cable's transfers. `title`: a cartridge header title the board knows (POKEMON RED, POKEMON_GLD,
+     * PM_CRYSTAL...), which tells it the generation. No title: the 3DS's room the board joins tells it, in a 'state' event.
+     * `hostCommId`: open a room with this comm id for the 3DS to join. `name`: what the 3DS sees as the player's name.
      */
-    startXfer({ title = '', name, log = false }) {
-        const flags = GB_START_FLAG.SELF_PACED | (title ? 0 : GB_START_FLAG.DETECT) | (log ? GB_START_FLAG.LOG : 0);
-        return this._start(flags, title, name);
+    startXfer({ title = '', name, log = false, hostCommId = null }) {
+        const hosting = hostCommId !== null && hostCommId !== undefined;
+        if (hosting && !this.supportsHostRoom) {
+            throw boardError('host-room-unsupported', 'The board firmware cannot host a 3DS room. Update the board firmware.');
+        }
+        const flags = GB_START_FLAG.SELF_PACED
+            | (hosting ? GB_START_FLAG.HOST_ROOM : title ? 0 : GB_START_FLAG.DETECT)
+            | (log ? GB_START_FLAG.LOG : 0);
+        return this._start(flags, title, name, hosting ? hostCommId : null);
     }
 
     /** One transfer the page clocked: resolves with the byte the 3DS's end shifted back and the wire's phase. */

@@ -9,7 +9,7 @@ to get a real cartridge trading with a 3DS: `firmware/esp32-uds-bridge/main/` at
 
 | Files | What they do |
 | --- | --- |
-| `gbwrap.c`, `gbwrap.h` | Joins the 3DS's room and stands in for the cartridge's partner on the cable |
+| `gbwrap.c`, `gbwrap.h` | Joins the 3DS's room or hosts one for it, and stands in for the cartridge's partner on the cable |
 | `gbwrap/` | The link and session code from [mgba_LDN](https://github.com/Gr3nSkyDragon/mgba_LDN) (MPL-2.0, see its `README.md`) |
 | `linkport.c`, `linkport.h` | The link port on this board's pins: the board clocks the cartridge |
 | `radio.c`, `radio.h` | The 802.11 side: capture and raw frames |
@@ -66,7 +66,10 @@ copied over again with the changes carried across:
   When a 3DS's room is on the air as the cartridge reaches the receptionist, the board makes
   the cartridge the first player, as a 3DS that joins a room is, and the 3DS hosting is the
   second. Link battles need one of each: both games then use the first player's random
-  numbers. The cartridge clocks the link itself from then on (`player1.c`).
+  numbers. The cartridge clocks the link itself from then on (`player1.c`). A self-paced page
+  can set `UDS_GB_START_HOST_ROOM` with a Gen 1 comm id to make the board host that room for a
+  3DS to join; the joined 3DS is Player 1 and the page/Game Boy is Player 2. `LDN_HELLO`
+  advertises that capability as `vc-host-room`.
 - `linkport.c`, `linkport.h`: the board can also answer a byte the cartridge clocks itself, and
   can take a port with no power on pin 1 as one with a Game Boy on it
   (`linkport_assume_power`), for a 3DS mode started because a 3DS's room was heard.

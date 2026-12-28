@@ -24,9 +24,9 @@ import { parse as parsePk3 } from './trade/pk3.js';
 import { spriteUrl, spriteFallbackUrl } from './trade/sprites.js';
 import { CancelledError, TradeSession } from './trade/session.js';
 import { POOL_SERVER, PoolClient } from './trade/pool.js';
-import { VcBoard } from '../src/services/VcBoard.js?v=108';
+import { VcBoard } from '../src/services/VcBoard.js?v=109';
 import { fetch3dsKey, find3dsKey, keyFilesFromDrop } from '../src/services/VcKeyFile.js?v=108';
-import { createVcSide } from './vc/side.js?v=129';
+import { createVcSide } from './vc/side.js?v=131';
 
 const $ = (id) => document.getElementById(id);
 

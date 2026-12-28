@@ -125,9 +125,15 @@ bool player1_trace(char *line, size_t size) { (void)line; (void)size; return fal
 bool player1_restarted(void) { return false; }
 uint32_t player1_quiet_ms(void) { return 0; }
 void player1_counts(struct player1_counts *counts) { memset(counts, 0, sizeof(*counts)); }
-void uds_host_start(const struct uds_host_network *network, const struct uds_host_hooks *hooks) { (void)network; (void)hooks; }
-void uds_host_stop(void) {}
-bool uds_host_running(void) { return false; }
+static bool g_uds_host_running;
+void uds_host_start(const struct uds_host_network *network, const struct uds_host_hooks *hooks)
+{
+    (void)network;
+    (void)hooks;
+    g_uds_host_running = true;
+}
+void uds_host_stop(void) { g_uds_host_running = false; }
+bool uds_host_running(void) { return g_uds_host_running; }
 void uds_host_receive(const uint8_t *frame, size_t size) { (void)frame; (void)size; }
 bool uds_host_send_pia(const uint8_t *frame, size_t size, bool everyone) { (void)frame; (void)size; (void)everyone; return false; }
 void uds_host_drop(void) {}
@@ -176,6 +182,8 @@ void radio_take_rates(uint32_t counts[RADIO_RATE_CODES]) { memset(counts, 0, siz
 static bool g_verbose;
 static uint8_t g_last_reply[2];
 static unsigned g_replies;
+static uint8_t g_state[15];
+static unsigned g_state_length;
 static void host_send(uint8_t type, uint8_t seq, const uint8_t *payload, size_t length)
 {
     (void)seq;
@@ -183,6 +191,10 @@ static void host_send(uint8_t type, uint8_t seq, const uint8_t *payload, size_t 
     if (type == UDS_EVT_GB_REPLY && length >= 2) {
         memcpy(g_last_reply, payload, 2);
         ++g_replies;
+    }
+    if (type == UDS_EVT_GB_STATE && length <= sizeof(g_state)) {
+        memcpy(g_state, payload, length);
+        g_state_length = (unsigned)length;
     }
 }
 
@@ -414,6 +426,18 @@ static void page_start(void)
     request(UDS_CMD_GB_START, data, sizeof(data));
 }
 
+/* A page asks the board to open a room the 3DS joins. */
+static void page_host(uint32_t comm_id)
+{
+    uint8_t data[1 + 16 + 20 + 4] = {UDS_GB_START_SELF_PACED | UDS_GB_START_HOST_ROOM | UDS_GB_START_LOG};
+    const char *title = "POKEMON RED";
+    const char *name = "Tester";
+    memcpy(data + 1, title, strlen(title));
+    for (int i = 0; name[i]; ++i) data[17 + 2 * i] = (uint8_t)name[i];
+    for (int i = 0; i < 4; ++i) data[37 + i] = (uint8_t)(comm_id >> (8 * i));
+    request(UDS_CMD_GB_START, data, sizeof(data));
+}
+
 static void reset(void)
 {
     if (s_active) stop_wrapper();
@@ -427,6 +451,7 @@ static void reset(void)
     g_radio_stops = 0;
     g_radio_stop_ms = 0;
     g_replies = 0;
+    g_state_length = 0;
     g_us += 60 * 1000000LL;
 }
 
@@ -662,10 +687,27 @@ static void test_page_japanese_red(void)
     reset();
     struct ds *a = ds_add("red-jp", 1, 1, RED_JP, DS_ACCEPT);
     page_start();
+    check(s_wire.master, "a self-paced page starts as Player 1, leaving the 3DS Player 2");
     g_watch = a;
     check(run_until(in_watched_room, 3000), "the board joins its room");
     check(udsWireGeneration(&s_wire) == 1, "as a Gen 1 game's");
     check(s_wire.family == UDS_WIRE_FAMILY_JP, "and the wire takes the Japanese blocks");
+
+    reset();
+    page_host(RED_INTL);
+    check(s_active && s_hosting.on && s_hosting.page && s_hosting.comm_id == RED_INTL,
+          "a page can make the board host a Gen 1 room for a 3DS to join");
+    check(!s_wire.master, "and the joined 3DS is Player 1 while the Game Boy is Player 2");
+    check(s_wire.family == UDS_WIRE_FAMILY_INTL, "with the room's language family on the wire");
+    run_ms(100);
+    check(s_hosting.on && !s_hosting.looking, "the page-hosted room stays open instead of following another 3DS room away");
+    s_session_active = true;
+    memset(s_session, 0, sizeof(*s_session));
+    s_session->state = UDS_STATE_JOINED;
+    report_state();
+    check(g_state_length == 15 && g_state[0] == UDS_ROOM_JOINED && g_state[14] == 1
+        && (uint32_t)g_state[5] == (RED_INTL & 0xFF) && (uint32_t)g_state[6] == ((RED_INTL >> 8) & 0xFF),
+        "the host reports its joined room and host role to the page");
 }
 
 int main(int argc, char **argv)
