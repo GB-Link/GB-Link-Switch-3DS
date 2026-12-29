@@ -7,7 +7,7 @@
  * once the transfer before has finished, so every byte goes out one transfer after it was set.
  */
 
-import { sleep } from './Timers.js?v=108';
+import { sleep, setTimer, clearTimer } from './Timers.js?v=145';
 
 const FRAME_MS = 1000 * 70224 / 4194304;
 // After its blocks a game draws the trade screen or starts the battle before it syncs again; the board takes such a pause for the
@@ -22,6 +22,14 @@ const PREAMBLE = 0xFD;
 // How often the board is asked for the other game's waiting unit: once it has answered one, the next comes at the other game's pace
 const PEEK_MS = 50;
 const PEEK_AGAIN_MS = 5;
+// How often the board is asked for the other game's block, and, while this end's is not there yet, that the block is still on: the
+// board takes 400 ms with nothing for its end
+const AHEAD_MS = 15;
+const HOLD_MS = 100;
+// The last units of a block that the other game sends only once it has this end's: padding (uds-wire.c UDS_WIRE_BURST_SLACK)
+const BURST_SLACK = 3;
+// Past every block: a request that only keeps the block waiting
+const NO_UNITS = 0xFFFF;
 // What the board found (VcWire.js PEEK, uds-wire.h enum UDSWirePeek)
 const LEFT = 0;
 const ANSWERED = 1;
@@ -33,11 +41,18 @@ export class VcGame {
      * exchange(byte) => Promise<reply>: one transfer on the cable.
      * stopped() => true once the session is over: every routine then returns at its next transfer.
      * look(high, answer) => Promise<{result, unit}>: the board's look at the other game's next unit (VcBoard.peek).
+     * ahead(from, hold) => Promise<units>: the board's look at the other game's next block (VcBoard.ahead); null without one.
+     * atBlocks() => true once the board takes the transfers for the blocks (VcConnection.atBlocks).
      */
-    constructor(exchange, { stopped = () => false, look = null } = {}) {
+    constructor(exchange, { stopped = () => false, look = null, ahead = null, atBlocks = () => true } = {}) {
         this.exchange = exchange;
         this.stopped = stopped;
         this.lookUnit = look;
+        this.aheadUnits = ahead;
+        this.atBlocks = atBlocks;
+        this.holdTimer = null;
+        this.held = false;
+        this.run = null;           // the replies to a mail block's opening run, once it has gone out
         this.shift = NO_DATA;      // what the next transfer shifts out (rSB)
         this.received = 0x00;      // the last byte received (hSerialReceive)
         this.lastAt = 0;
@@ -230,10 +245,30 @@ export class VcGame {
     }
 
     /**
+     * A block's opening byte, repeated as a game repeats it until the board is at the blocks. The other game's side of the last sync
+     * outlasts ours, and until it is over the board can hold no block; an FD that comes back by then opens none.
+     */
+    async toBlocks() {
+        do {
+            await this.frame();
+            await this.transfer(PREAMBLE);
+        } while (!this.atBlocks());
+    }
+
+    /** At the table, its syncs done: the other game waits there until this end exchanges its first block, however long that takes. */
+    async waitAtTable() {
+        if (!this.aheadUnits) return;
+        await this.toBlocks();
+        this.hold();
+    }
+
+    /**
      * Serial_ExchangeBytes, with only the serial interrupt on (the blocks at the table): `data` goes out from its first byte, which
      * is sent again until an FD comes back; from then on every reply is stored, FE included. Returns data.length replies.
      */
     async exchangeBytes(data, onProgress = null) {
+        await this.release();
+        if (!this.atBlocks()) await this.toBlocks();
         const received = new Uint8Array(data.length);
         let ignoring = true;
         let at = 0;
@@ -250,15 +285,76 @@ export class VcGame {
         return received;
     }
 
-    /** Gen 2's mail block: every byte goes out and every reply is stored, from the first. */
-    async exchangeAll(data, onProgress = null) {
-        const received = new Uint8Array(data.length);
-        for (let at = 0; at < data.length; at++) {
-            received[at] = await this.transfer(data[at]);
+    /** Gen 2's mail block: every byte goes out and every reply is stored, from the first. `preamble`: the length of its opening run. */
+    async exchangeAll(data, onProgress = null, preamble = 0) {
+        await this.release();
+        const begun = this.run;
+        this.run = null;
+        const received = begun ?? [];
+        for (let at = begun ? preamble : 0; at < data.length; at++) {
+            received.push(await this.transfer(data[at]));
             if (onProgress && ((at + 1) & 0x1F) === 0) onProgress(at + 1, data.length);
         }
         this.afterBlocks = true;
-        return received;
+        return Uint8Array.from(received);
+    }
+
+    /** Keeps the other game's block waiting on the board until this end exchanges its own. */
+    hold() {
+        if (!this.aheadUnits || this.holdTimer) return;
+        this.held = true;
+        this.holdTimer = setTimer(() => {
+            if (this.stopped()) this._endHold();
+            else if (performance.now() - this.lastAt >= HOLD_MS) this.aheadUnits(NO_UNITS, true).catch(() => {});
+        }, HOLD_MS, { repeat: true });
+    }
+
+    _endHold() {
+        clearTimer(this.holdTimer);
+        this.holdTimer = null;
+    }
+
+    async release() {
+        this._endHold();
+        if (!this.held) return;
+        this.held = false;
+        await this.aheadUnits(NO_UNITS, false);
+    }
+
+    /**
+     * The other game's next block before this end exchanges its own: `length` bytes after its opening run of `starter`. The other game
+     * sends its whole block but for the last units, which are padding, and then waits for this end's. Until the block is seen, this
+     * end's opening byte goes out, as a game's does: the other game may need it for the end of the block before. A mail block's run
+     * is part of the block (exchangeAll): it goes out once, and its replies are kept.
+     */
+    async blockAhead(starter, length, preamble) {
+        const mail = starter !== PREAMBLE;
+        const skipped = mail ? [starter, NO_DATA] : [PREAMBLE];
+        this.hold();
+        if (mail) {
+            this.run = [];
+            for (let i = 0; i < preamble; i++) this.run.push(await this.transfer(starter));
+        }
+        let units = [];
+        for (;;) {
+            this._check();
+            units.push(...await this.aheadUnits(units.length, true));
+            const all = mail ? [...this.run, ...units] : units;
+            const run = all.indexOf(starter);
+            let at = run;
+            while (at >= 0 && at < all.length && skipped.includes(all[at])) at++;
+            if (run >= 0 && all.length - at >= length - BURST_SLACK) {
+                const out = new Uint8Array(length);
+                out.set(all.slice(at, at + length));
+                return out;
+            }
+            if (units.indexOf(starter) < 0 && performance.now() - this.lastAt >= (mail ? HOLD_MS : AHEAD_MS)) {
+                const reply = await this.transfer(starter);
+                if (mail) this.run.push(reply);
+                units = [];
+            }
+            await sleep(AHEAD_MS);
+        }
     }
 
     /** A plain transfer of `byte` a frame after the last (the 00s the clocking side sends before the blocks). */
@@ -278,4 +374,5 @@ export class VcGame {
 }
 
 VcGame.NO_DATA = NO_DATA;
+VcGame.NO_BYTE = 0x00;
 VcGame.PREAMBLE = PREAMBLE;

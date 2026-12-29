@@ -9,8 +9,8 @@
  * firmware tells the session's battle seed, 2.3.5 on), seed (VcBattleRandom's, null while the session has none), hosting (the board
  * owns the room)}, 'log' (text), 'stats', 'disconnected'.
  */
-import { KIND, VC, GB_START_FLAG, FrameDecoder, buildFrame } from './VcWire.js?v=111';
-import { setTimer, clearTimer } from './Timers.js?v=108';
+import { KIND, VC, GB_START_FLAG, FrameDecoder, buildFrame } from './VcWire.js?v=145';
+import { setTimer, clearTimer } from './Timers.js?v=145';
 
 // Native USB Serial/JTAG (C6, S3, C3), then dev-board USB-UART bridges (CP210x, CH34x, FTDI).
 export const ESP_FILTERS = [
@@ -211,6 +211,7 @@ export class VcBoard extends EventTarget {
         switch (type) {
             case VC.GB_REPLY:
             case VC.GB_PEEKED:
+            case VC.GB_WAITING:
             case VC.STATUS: {
                 const waiter = this.replyWaiters.get(seq);
                 if (waiter && waiter.type === type) {
@@ -409,6 +410,20 @@ export class VcBoard extends EventTarget {
     async peek(high, answer = true) {
         const reply = await this._request(VC.GB_PEEK, VC.GB_PEEKED, Uint8Array.of(high & 0xff, answer ? 1 : 0));
         return { result: reply[0], unit: reply[1] };
+    }
+
+    /** The board can show the 3DS's next block before this end exchanges its own (firmware 2.6.18 on). */
+    get readsAhead() {
+        return this.capabilities.has('vc-ahead');
+    }
+
+    /**
+     * The 3DS's units of the block that comes next, from the `from`th on: { phase, units }. They stay on the board for the exchange
+     * that takes them. The 3DS's game waits meanwhile, and with `hold` its block does not start until a call without it.
+     */
+    async ahead(from, hold) {
+        const reply = await this._request(VC.GB_AHEAD, VC.GB_WAITING, Uint8Array.of(from & 0xff, from >> 8, hold ? 1 : 0));
+        return { phase: reply[0], units: reply.slice(1) };
     }
 
     async stop() {

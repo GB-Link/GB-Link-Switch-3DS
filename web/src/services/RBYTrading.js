@@ -9,9 +9,9 @@
  * - No eggs, no mail
  */
 
-import { GSCTrading } from './GSCTrading.js?v=108';
-import { RBYUtils } from './RBYUtils.js?v=108';
-import { RBYTradingData, RBYChecks } from './RBYTradingDataUtils.js?v=108';
+import { GSCTrading } from './GSCTrading.js?v=145';
+import { RBYUtils } from './RBYUtils.js?v=145';
+import { RBYTradingData, RBYChecks } from './RBYTradingDataUtils.js?v=145';
 
 export class RBYTrading extends GSCTrading {
     constructor(usb, ws, logger, tradeType = 'pool', isBuffered = false, doSanityChecks = true, options = {}) {
@@ -421,15 +421,27 @@ export class RBYTrading extends GSCTrading {
 
         let tradeData;
         let isGhostTrade = false;
+        let firstBufferedPass = false; // First buffered pass must always send FLL1
 
         if (this.isLinkTrade) {
             this.log("RBY Link Trade: Skipping POL1 - will exchange data with other player");
 
             if (this.isBuffered) {
                 if (!this.bufferedOtherData) {
-                    isGhostTrade = true;
-                    this.log("Buffered Mode: Pass 1 (Ghost Trade) - Collecting our party data...");
-                    tradeData = RBYUtils.createDefaultTradingData();
+                    firstBufferedPass = true;
+                    const earlyPeerData = await this.getEarlyPeerData();
+                    if (earlyPeerData && earlyPeerData.length > 0) {
+                        this.log("Peer FLL1 received early, using their data...");
+                        this.usePeerFLL1(this.unpackFLL1(earlyPeerData));
+                        tradeData = {
+                            section1: this.bufferedOtherData[1],
+                            section2: this.bufferedOtherData[2]
+                        };
+                    } else {
+                        isGhostTrade = true;
+                        this.log("Buffered Mode: Pass 1 (Ghost Trade) - Collecting our party data...");
+                        tradeData = RBYUtils.createDefaultTradingData();
+                    }
                 } else {
                     this.log("Buffered Mode: Using cached peer party data...");
                     tradeData = {
@@ -489,7 +501,7 @@ export class RBYTrading extends GSCTrading {
         }
 
         // Buffered mode: exchange FLL1
-        if (this.isBuffered && this.isLinkTrade && isGhostTrade) {
+        if (this.isBuffered && this.isLinkTrade && firstBufferedPass) {
             this.log("Buffered Mode: Sending our party data via FLL1...");
 
             const ourTradeData = {
@@ -497,13 +509,12 @@ export class RBYTrading extends GSCTrading {
                 section2: gbPatchData
             };
             await this.sendBigTradingDataRBY(randomData, ourTradeData);
-
+        }
+        if (this.isBuffered && this.isLinkTrade && isGhostTrade) {
             this.log("Waiting for peer's FLL1...");
             const peerSections = await this.getBigTradingDataRBY();
             if (peerSections) {
-                this.peerPartyData = peerSections[1];
-                this.bufferedOtherData = peerSections;
-                this.cachedPeerPartyDecoded = false; // FLL data is raw wire form
+                this.usePeerFLL1(peerSections);
                 this.log("Received peer's FLL1 data!");
                 // The game was shown the placeholder party: that session is closed locally, never traded
                 this.cancelCurrentTrade = true;
@@ -799,6 +810,11 @@ export class RBYTrading extends GSCTrading {
         this.log(`Sent FLL1: ${fllData.length} bytes`);
     }
 
+    /** Gen 1's first buffered pass is always the ghost trade, unless a device can wait for the peer's data (VcTrading.js). */
+    async getEarlyPeerData() {
+        return null;
+    }
+
     /**
      * Get big trading data for RBY (3 sections)
      */
@@ -813,7 +829,18 @@ export class RBYTrading extends GSCTrading {
             return null;
         }
 
-        // Parse into 3 sections
+        this.log(`Received FLL1: ${fllData.length} bytes`);
+        return this.unpackFLL1(fllData);
+    }
+
+    usePeerFLL1(sections) {
+        this.peerPartyData = sections[1];
+        this.bufferedOtherData = sections;
+        this.cachedPeerPartyDecoded = false; // FLL data is raw wire form
+    }
+
+    /** Parses an FLL1 message into its 3 sections. */
+    unpackFLL1(fllData) {
         const sections = [];
         let offset = 0;
 
@@ -822,8 +849,6 @@ export class RBYTrading extends GSCTrading {
         sections[1] = fllData.slice(offset, offset + this.SECTION_LENGTHS[1]);
         offset += this.SECTION_LENGTHS[1];
         sections[2] = fllData.slice(offset, offset + this.SECTION_LENGTHS[2]);
-
-        this.log(`Received FLL1: ${fllData.length} bytes, parsed into 3 sections`);
         return sections;
     }
 
@@ -898,10 +923,11 @@ export class RBYTrading extends GSCTrading {
 
         // Link trade: a CANCEL always closes the menu, also when the other player picked a Pokémon in the same exchange (the game
         // alone keeps the player who cancelled on CANCEL, so a cancel made before the other player reached the menu seemed lost).
-        // The other game gets the cancel and shows its menu again. That player has left, so from then on a pick there is answered
-        // with CANCEL here and goes nowhere, until CANCEL closes it too. Each choice sent still meets one of the other player's,
-        // as the Python client expects.
-        let otherLeft = false;
+        // The other game gets the cancel and shows its menu again. Until that player chooses again (setPeerAway) a pick there is
+        // answered with CANCEL here and goes nowhere, and CANCEL closes it too. Each choice sent still meets one of the other
+        // player's, as the Python client expects.
+        this.clearPeerAway();
+        const askForPick = () => this.onStatus?.('Pick a Pokémon on your Game Boy');
         while (!this.stopTrade) {
             // Drop last round's outgoing menu messages so a peer GET can never
             // be answered with a stale CHC1/ACP1/SUC1 from a previous round.
@@ -910,22 +936,23 @@ export class RBYTrading extends GSCTrading {
             delete this.ws.sendDict[this.MSG_SUC];
 
             if (this.verbose) this.log("[DEBUG] RBY: Waiting for Pokemon selection...");
-            if (otherLeft) this.onStatus?.('The other player left the trade menu', 'active', 'Select CANCEL on your Game Boy, then sit at the table again.');
-            else this.onStatus?.('Pick a Pokémon on your Game Boy');
+            if (this.peerAway) this.onStatus?.('The other player cancelled', 'active', 'Wait until they choose again, or select CANCEL on your Game Boy.');
+            else askForPick();
             const choice = await this.waitForChoice(this.NO_INPUT, POSSIBLE_INDEXES, 10);
 
             if (this.stopTrade) break;
 
             this.log(`RBY: GB selected: 0x${choice.toString(16)} (Index: ${choice - this.FIRST_TRADE_INDEX})`);
 
-            if (otherLeft) {
+            if (this.peerAway) {
                 if (choice === this.STOP_TRADE) {
+                    this.clearPeerAway();
                     this.log("RBY: Closing the trade menu.");
                     await this.endTrade(this.STOP_TRADE);
                     this.onStatus?.('Trade menu closed', 'active', 'Sit at the table again to trade.');
                     break;
                 }
-                this.log("RBY: The other player left the trade menu: the Game Boy gets CANCEL back.");
+                this.log("RBY: The other player has not chosen again yet: the Game Boy gets CANCEL back.");
                 let n = await this.exchangeByte(this.STOP_TRADE);
                 n = await this.waitForNoData(n, this.STOP_TRADE, 20);
                 if (n === this.NO_DATA) n = await this.waitForNoInput(n);
@@ -990,7 +1017,7 @@ export class RBYTrading extends GSCTrading {
                 }
             }
 
-            // Cancels: ours closes our menu; theirs shows ours again, and they have left
+            // Cancels: ours closes our menu; theirs shows ours again
             if (choice === this.STOP_TRADE || serverChoice === this.STOP_TRADE) {
                 if (choice === this.STOP_TRADE) {
                     this.log(serverChoice === this.STOP_TRADE ? "RBY: Both players cancelled - ending trade"
@@ -999,8 +1026,8 @@ export class RBYTrading extends GSCTrading {
                     this.onStatus?.('Trade menu closed', 'active', 'Sit at the table again to trade.');
                     break;
                 }
-                this.log("RBY: The other player cancelled and left the trade menu");
-                otherLeft = true;
+                this.log("RBY: The other player cancelled");
+                this.setPeerAway(askForPick);
                 let n = await this.exchangeByte(this.STOP_TRADE);
                 n = await this.waitForNoData(n, this.STOP_TRADE, 20);
                 if (n === this.NO_DATA) n = await this.waitForNoInput(n);

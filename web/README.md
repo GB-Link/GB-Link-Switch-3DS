@@ -12,35 +12,39 @@ Pick the console at the top of the page, then a mode, or open `#gba`, `#emu`, `#
 `#celio` or `#gift` (Nintendo Switch), or `#vc-gb`, `#vc-emu`, `#vc-pool` or `#vc-online`
 (3DS) directly.
 
+Every mode has the same three parts: the boards it needs, one row each with its *Connect*
+button and *Options*; a card with *Start* and the steps to follow on the consoles, where the
+step you are at is marked while it runs; and, folded below, what is good to know, the options,
+the server and the log.
+
 **GBA to Switch** (ESP32 board, with a GB-Link adapter or wired to a link cable)
 
 1. **ESP32 board:** install the firmware and drop your `prod.keys` on the page.
 2. **GB-Link adapter:** install the firmware the page offers. Ruby and Sapphire need
    firmware 3.0.0 or newer. Skipped when the ESP32 board is wired to a link cable itself.
-3. **Play:** standalone (a XIAO in the GB-Link's expansion port, three wires to the
-   GB-Link, or the board wired to a link cable with no GB-Link), or leave both boards on
-   USB and let the page pass the traffic between them. For Ruby and Sapphire, pick them here: the page links the game
+3. **Play:** *Without a computer* (a XIAO in the GB-Link's expansion port, three wires to the
+   GB-Link, or the board wired to a link cable with no GB-Link; *Wiring* shows the pins and
+   checks them), or *Through this page*, with both boards on USB. For Ruby and Sapphire, pick them here: the page links the game
    by cable (the adapter's mode `0x01`) and translates that link into the Switch's
    wireless, so both boards must be on USB. For Emerald and Ruby/Sapphire the page's
-   National Dex bypass, when turned on, lets trades go ahead whatever either game's
+   National Dex bypass, under *Options*, lets trades go ahead whatever either game's
    progress.
 
-**Play in your browser** (ESP32 board only)
+**Emulator** (Nintendo Switch; ESP32 board only)
 
 1. **ESP32 board:** the same as above.
 2. **Game:** drop the ROM of Ruby, Sapphire, Emerald, FireRed or LeafGreen, with its
-   `.sav` if you have one. Only clean dumps of the cartridges are taken, in any language
-   and revision. The game and its save are kept in the browser; *Save file* downloads the
+   `.sav` if you have one, in any language and revision. Other ROMs play too, with a notice. The game and its save are kept in the browser; *Save file* downloads the
    save.
 3. **Link with the Switch:** press *Start*. FireRed, LeafGreen and Emerald play with a
    Wireless Adapter plugged in, which the page carries to the board as it would a
    GB-Link's. Ruby and Sapphire play on a link cable whose other end is the page, which
    translates the link into the Switch's wireless as for a real GBA.
 
-**PC to Switch** (ESP32 board only)
+**Wonder Trade** (Nintendo Switch; ESP32 board only)
 
 1. **ESP32 board:** the same as above.
-2. **Trade:** *Wonder Trade* with the pool at <https://pokemon.gblink.io>, or *PK3
+2. **Trade:** with the pool at <https://pokemon.gblink.io>, or *PK3
    files* from a party kept in your browser. `assets/party.json` is the party a first
    visit starts with.
 
@@ -67,7 +71,7 @@ partner that stops answering.
 1. **ESP32 board:** install the firmware and drop Azahar's program on the page for the 3DS
    key.
 2. **GB-Link adapter:** the same as for the Switch.
-3. **Play:** *Through this computer*, with the GB-Link and the board both on USB: pick each
+3. **Play:** *Through this page*, with the GB-Link and the board both on USB: pick each
    game's language and press *Start*. The page restarts the board in its 3DS mode. Once the
    board has joined the 3DS's room, the page links the two games for that room's generation,
    and in Gold, Silver and Crystal for its Trade Center or Colosseum, as two players in a room
@@ -80,17 +84,19 @@ partner that stops answering.
    VC titles are supported. The 3DS hosts the room, so it plays Player 2 and a passive Game
    Boy plays Player 1. Passive Game Boy Player 1 needs GB-Link firmware 3.0 or newer, and
    board firmware 2.5.0 or newer is required for the raw VC transport. After *Stop* the
-   board goes back to its Switch mode. *Standalone*: no computer is needed; board firmware 2.6.17 runs
+   board goes back to its Switch mode. *Without a computer*: board firmware 2.6.17 or newer runs
    the same VC-side controller on the board, supports either
-   player as Player 1, and leaves the physical Game Boy untouched.
+   player as Player 1, and leaves the physical Game Boy untouched. For now its Gen 1 battles
+   are for the Japanese and English games; the other languages battle *Through this page*.
 
-**3DS: Play in this browser, Trade from this page, Online** (ESP32 board only)
+**3DS: Emulator, Wonder Trade, Online** (ESP32 board only)
 
 1. **ESP32 board:** the same, with the 3DS key.
 2. **Game**, **Trade** or **Online:** drop the ROM of Red, Blue, Yellow, Gold, Silver or
-   Crystal (any language), or pick the 3DS's game and its language. Online also takes a
-   room code, shared with the other player at https://pokemon.gblink.io, and Trade or
-   Battle.
+   Crystal (any language), or pick the language of the 3DS's game. Online also takes the
+   generation, trade or battle, and a room code, all the same as the other player's at
+   https://pokemon.gblink.io. For a battle, the page says whether to host a room on the 3DS
+   or to join one once the other player is there.
 3. Press *Start*. The page restarts the board in its 3DS mode and drives it there until a
    Switch tab or the Game Boy tab is picked, which puts it back in its Switch mode. Pool
    and online trades and battles use the servers of https://pokemon.gblink.io.
@@ -141,6 +147,7 @@ firmware/tools/package_web.py
 | File | |
 | --- | --- |
 | `js/app.js` | the page |
+| `js/play-steps.js` | the steps on each card: which one is current, and the link's own report inside it |
 | `js/esp.js`, `js/wire.js` | talking to the ESP32 firmware |
 | `js/gblink.js` | talking to the GB-Link adapter |
 | `js/bridge.js` | passing traffic between the two boards |
@@ -149,8 +156,8 @@ firmware/tools/package_web.py
 | `js/trade/` | trading without a GBA |
 | `js/cable/` | Ruby and Sapphire: the adapter's cable mode and the translation to the Switch's wireless (`translator.js` is MPL-2.0, ported from [mgba_LDN](https://github.com/Gr3nSkyDragon/mgba_LDN)) |
 | `js/emu/` | The page's emulator: the game and its screen, sound and keys, the games kept in the browser, its wireless adapter (`wireless.js`) and its link cable (`cable.js`); the emulator itself is built into `emulator/` from [`../emulator`](../emulator/README.md) |
-| `js/vc/side.js` | the 3DS side: the game in the page linked with the 3DS, the pool and online runs, and the Game Boy through this computer |
-| `js/vc/room.js`, `js/vc/gblink-connection.js` | the Game Boy through this computer: the two players' room in the page and the GB-Link as the trade code's link to the Game Boy |
+| `js/vc/side.js` | the 3DS side: the game in the page linked with the 3DS, the pool and online runs, and the Game Boy through this page |
+| `js/vc/room.js`, `js/vc/gblink-connection.js` | the Game Boy through this page: the two players' room in the page and the GB-Link as the trade code's link to the Game Boy |
 | `src/services/Gen1CartBattle.js`, `src/services/Gen1BattlePayload.js` | the stock-cartridge Gen 1 battle state machine and generated ACE/overlay payload, run through `js/vc/side.js` |
 | `src/`, `data/`, `emulator/mgba-gb.*` | the 3DS side's trade, battle and Game Boy emulator code and its data, copied from gb-pokemon-web by `tools/sync-pokemon-web.sh`; `src/services/GbLinkPassive.js` is maintained here with the buffered stream writer |
 | `js/gift/` | Mystery Gift: the group the Switch joins as a friend, the gift exchange (from [gblink-wondercards](https://github.com/GB-Link/gblink-wondercards)) and the cards; `team.js` and `rom-checks.js` are written by `cards/build.mjs`, `verify.js` makes sure a European game is the one a card was made for, `wc3.js` reads `.wc3` files |

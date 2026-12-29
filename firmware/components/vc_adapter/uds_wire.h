@@ -52,6 +52,11 @@
  * VC-side Gen 1 ACE payload. Argument values are in the wire header. */
 #define UDS_CMD_GB_RAW 0x15     /* {mode:u8[, bytes...]} -> STATUS */
 #define UDS_GB_PEEK_ANSWER 0x01
+/* GB-Link merge: with SELF_PACED, the 3DS's next block before the host exchanges its own (udsWireAhead), from the `from`th unit on; flags
+ * bit 0 keeps the block from opening until a request without it. -> GB_AHEAD {wire phase:u8, units...}, at most UDS_GB_AHEAD_MAX */
+#define UDS_CMD_GB_AHEAD 0x16   /* {from:u16 LE, flags:u8} */
+#define UDS_GB_AHEAD_HOLD 0x01
+#define UDS_GB_AHEAD_MAX 512
 #define UDS_GB_START_LOG 0x01
 #define UDS_GB_START_PICO 0x02
 #define UDS_GB_START_DETECT 0x04 /* 1.7 on, with PICO: the title is not used; the cartridge's first sync tells its generation. GB-Link
@@ -84,6 +89,7 @@
                                   units sent, units received, transfers; every 5 s */
 #define UDS_EVT_GB_PICO 0x93   /* {Pico frame}: to the Pico (command: set the mode, the timing; data: the bytes to clock) */
 #define UDS_EVT_GB_PEEK 0x94   /* GB-Link merge: {result:u8, unit:u8}, echoes the GB_PEEK seq */
+#define UDS_EVT_GB_AHEAD 0x95  /* GB-Link merge: {wire phase:u8, units...}, echoes the GB_AHEAD seq */
 
 #define UDS_TX_NO_ACK 0x01
 #define UDS_RX_TRUNCATED 0x01

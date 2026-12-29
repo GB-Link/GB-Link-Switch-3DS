@@ -596,6 +596,18 @@ static unsigned _loop3Zeros(const struct UDSWire* wire) {
 	return exits ? UDS_WIRE_LOOP3_ZEROS + 1 : UDS_WIRE_LOOP3_ZEROS;
 }
 
+// GB-Link merge: shared with udsWireAhead. The 3DS's units up to now, without those no block is to be given.
+static void _nextUnits(struct UDSWire* wire) {
+	_drain(wire); // a block cannot wait for the next poll
+	while (wire->blockSkip && wire->rxCount) {
+		_rxTake(wire); // the partner of an FE that was stored as data: dropped so that the block does not shift
+		--wire->blockSkip;
+	}
+	while (wire->mailMode && !wire->mailPre && wire->rxCount && wire->rx[wire->rxHead] != _mailRun(wire)) {
+		_rxTake(wire); // what is left of the 3DS's patch block ahead of its mail: not part of the mail, which begins with its $20 run
+	}
+}
+
 uint8_t udsWirePreload(struct UDSWire* wire) {
 	uint8_t host;
 	wire->preloadHost = false;
@@ -645,14 +657,7 @@ uint8_t udsWirePreload(struct UDSWire* wire) {
 		}
 		return wire->menuHost;
 	case UDS_WIRE_PASS:
-		_drain(wire); // a block cannot wait for the next poll
-		while (wire->blockSkip && wire->rxCount) {
-			_rxTake(wire); // the partner of an FE that was stored as data: dropped so that the block does not shift
-			--wire->blockSkip;
-		}
-		while (wire->mailMode && !wire->mailPre && wire->rxCount && wire->rx[wire->rxHead] != _mailRun(wire)) {
-			_rxTake(wire); // what is left of the 3DS's patch block ahead of its mail: not part of the mail, which begins with its $20 run
-		}
+		_nextUnits(wire);
 		if (!wire->rxCount) {
 			if (wire->mailMode) {
 				// The mail block's replies are all stored, and its first reply, whatever it is, ends the ignoring: an FE would be stored as
@@ -685,7 +690,7 @@ uint8_t udsWirePreload(struct UDSWire* wire) {
 			if (wire->blockIndex % UDS_WIRE_BLOCKS != 0) {
 				need -= UDS_WIRE_BURST_SLACK; // GB-Link merge
 			}
-			if (wire->rxCount < need) {
+			if (wire->rxCount < need || wire->blockHeld) { // GB-Link merge: blockHeld
 				return UDS_WIRE_NO_DATA;
 			}
 		}
@@ -1073,6 +1078,7 @@ static void _enterPass(struct UDSWire* wire) {
 	wire->mailData = wire->mailPre = false;
 	wire->mailLead = false; // GB-Link merge
 	wire->rnCovered = wire->rnSuppress = false;
+	wire->blockHeld = false; // GB-Link merge
 	wire->rxHead = wire->rxCount = 0;
 	wire->pending = 0;
 }
@@ -1088,7 +1094,7 @@ static void _startSync(struct UDSWire* wire, uint32_t nowMs, uint8_t byte, uint8
 	if (wire->syncHigh != 0x80) {
 		wire->battle = false; // GB-Link merge: a battle's turns are 8x; any other sync is not one
 	}
-	wire->cable.syncPatient = wire->battle; // GB-Link merge
+	wire->cable.syncPatient = true; // GB-Link merge: the 3DS's game sends nothing while its player chooses, however long that takes
 	wire->hostNybble = -1;
 	wire->syncDone = false;
 	wire->rnWatch = wire->master; // GB-Link merge
@@ -1342,6 +1348,22 @@ void udsWireCopy(struct UDSWire* to, const struct UDSWire* from, const struct UD
 	to->inner = *port;
 	to->cable.port.context = to;
 	to->cable.port.trace = port->trace ? _countTrace : NULL;
+}
+
+// GB-Link merge (see uds-wire.h)
+size_t udsWireAhead(struct UDSWire* wire, uint32_t nowMs, unsigned from, bool hold, uint8_t* units, size_t size) {
+	if (wire->phase != UDS_WIRE_PASS) {
+		return 0;
+	}
+	wire->lastExchangeMs = nowMs;
+	wire->blockHeld = hold;
+	_nextUnits(wire);
+	size_t count = 0;
+	while (count < size && from + count < wire->rxCount) {
+		units[count] = wire->rx[(wire->rxHead + from + count) % UDS_WIRE_RX];
+		++count;
+	}
+	return count;
 }
 
 void udsWireExchangedRaw(struct UDSWire* wire, uint32_t nowMs, uint8_t masterByte) {

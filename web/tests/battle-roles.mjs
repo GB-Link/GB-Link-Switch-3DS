@@ -1,13 +1,13 @@
 // UDS room ownership fixes the battle seats; no hardware:
 // node web/tests/battle-roles.mjs (also run by web/tests/run.mjs)
 
-import { GSCBattling } from '../src/services/GSCBattling.js?v=109';
-import { RBYBattling } from '../src/services/RBYBattling.js?v=109';
-import { useVcForBattle } from '../src/services/VcTrading.js?v=111';
-import { VcConnection } from '../src/services/VcConnection.js?v=112';
-import { VcBoard } from '../src/services/VcBoard.js?v=111';
-import { GB_START_FLAG, VC, ROOM, SESSION, PHASE } from '../src/services/VcWire.js?v=111';
-import { enterRbyCableClub } from '../src/services/RBYCableClub.js?v=109';
+import { GSCBattling } from '../src/services/GSCBattling.js?v=145';
+import { RBYBattling } from '../src/services/RBYBattling.js?v=145';
+import { useVcForBattle } from '../src/services/VcTrading.js?v=145';
+import { VcConnection } from '../src/services/VcConnection.js?v=145';
+import { VcBoard } from '../src/services/VcBoard.js?v=145';
+import { GB_START_FLAG, VC, ROOM, SESSION, PHASE } from '../src/services/VcWire.js?v=145';
+import { enterRbyCableClub } from '../src/services/RBYCableClub.js?v=145';
 
 const emptyWs = () => ({
     recvDict: {},
@@ -45,6 +45,19 @@ export async function testBattleRoles(check) {
         'a board-hosted room makes the joining 3DS advertise Player 1 without changing its cable clock');
         check(vc.isPlayer1 && !gb.isPlayer1,
             'the joining 3DS is Player 1 and the Game Boy is Player 2 automatically');
+    }
+
+    // Online the room opens once the seat is known: the page is told which, and a room that did not open ends the session.
+    for (const player1 of [true, false]) {
+        const asked = [];
+        const battle = makeBattle({}, emptyWs());
+        useVcForBattle(battle, { async exchange() { return 0xFE; } }, 1, {
+            canBePlayer1: true, prefersPlayer1: true, async openRoom(first) { asked.push(first); return false; },
+        });
+        await battle.setPlayer1(player1);
+        const entered = await battle.enterRoom();
+        check(battle.prefersMaster && asked.length === 1 && asked[0] === player1 && entered === false && !(await battle.sitToTable()),
+            `the page opens the room for ${player1 ? 'Player 1' : 'Player 2'}, and nothing goes on without it`);
     }
 
     // A 3DS hosting the room is always Player 2. A passive Game Boy takes

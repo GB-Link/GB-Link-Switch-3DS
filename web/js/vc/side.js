@@ -3,72 +3,48 @@
 // src/services/VcBoard.js), and the Pokémon page's trade, battle and emulator code (copied under src/,
 // tools/sync-pokemon-web.sh) does the rest, with that page's servers or, for the Game Boy, a room in this page (room.js).
 
-import { SettingsManager } from '../../src/services/SettingsManager.js?v=108';
-import { ROOM } from '../../src/services/VcWire.js?v=111';
+import { SettingsManager } from '../../src/services/SettingsManager.js?v=145';
+import { setTimer, clearTimer } from '../../src/services/Timers.js?v=145';
+import { ROOM } from '../../src/services/VcWire.js?v=145';
 import { GbLinkTradeConnection } from './gblink-connection.js';
 import { joinRoom } from './room.js';
+import { drawPlaySteps } from '../play-steps.js?v=145';
+import { RETAIL_BYTE, colosseumTitle, isKoreanTimeCapsule, languageFamily, roomFamily, roomKind } from './room-ids.js?v=145';
 
-const GEN_STORE = 'gblink-3ds-gen';
 const GAMES = { 1: 'Red, Blue or Yellow', 2: 'Gold, Silver or Crystal' };
-const KOREAN_CAPSULE = 'Korean Gold or Silver in the Time Capsule';
 const ROOMS = { link: 'Trade Center', trade: 'Trade Center', battle: 'Colosseum' };
 
-// A Gen 2 room is its game's Trade Center or Colosseum: each language's Gold, Silver and Crystal (three titles from 0x1723 on) host
-// the one under its Gold's id and the other under its Silver's. A Gen 1 room does not say.
-function roomKind(commId) {
-    const offset = (((commId >>> 8) & 0xFFFF) - 0x1723) % 3;
-    return offset === 0 ? 'link' : offset === 1 ? 'battle' : null;
-}
-const KIND_STORE = 'gblink-3ds-kind';
 const ROOM_STORE = 'gblink-3ds-room';
+const CONSOLE_BYTE_STORE = 'gblink-3ds-console-byte';
+const ONLINE_GEN_STORE = 'gblink-3ds-online-gen';
+const ONLINE_KIND_STORE = 'gblink-3ds-online-kind';
 const GB_LANGUAGE_STORE = 'gblink-3ds-gb-language';
+// The player's mode against another one online, a setting for each kind of room, and how long the question about the other's stays
+const BUFFERED = { link: 'vcBufferedTrades', battle: 'vcBufferedBattles' };
+const MODE_ANSWER_S = 20;
 // The games' languages, as the trade code numbers them
 const LANGUAGES = [1, 2, 3, 4, 5, 6, 7];
 const JAPANESE = 1;
 const KOREAN = 6;
 const ENGLISH = 2;
 const LANGUAGE_NAMES = { 1: 'Japanese', 2: 'English', 3: 'French', 4: 'Italian', 5: 'German', 6: 'Korean', 7: 'Spanish' };
-// The Western languages in the order of their titles: English, German, French, Spanish, Italian
-const WESTERN = [ENGLISH, 5, 3, 7, 4];
-// Gen 1 VC rooms are shared by every title in a language family. The board advertises these ids when it hosts the room.
-const GEN1_HOST_ROOMS = {
-    1: 0x00170c90, // Red/Green/Blue/Yellow, Japanese
-    2: 0x00171010, // Red/Blue/Yellow, English
-    3: 0x00171610, // French
-    4: 0x00171c10, // Italian
-    5: 0x00171310, // German
-    7: 0x00171910, // Spanish
-};
-
-// The language of the game whose room it is, from the title in its comm id (0x0017xxyy, xx the title; PokeUDS games/vc.py): Japan's
-// four Gen 1 titles, then three for each Western language, and in Gen 2 Japan's three, three for each Western language and Korea's
-// Gold and Silver. Null for a title not among them. English and Japanese Red have been seen on the air; the others follow the
-// 3DS's title list.
-function roomLanguage(commId) {
-    const title = (commId >>> 8) & 0xFFFF;
-    if (title >= 0x170C && title <= 0x170F) return JAPANESE;
-    if (title >= 0x1710 && title <= 0x171E) return WESTERN[Math.floor((title - 0x1710) / 3)];
-    if (title >= 0x1723 && title <= 0x1725) return JAPANESE;
-    if (title >= 0x1726 && title <= 0x1734) return WESTERN[Math.floor((title - 0x1726) / 3)];
-    if (title === 0x1735 || title === 0x1736) return KOREAN;
-    return null;
-}
 // The trade code's kinds of status, as this page's tones.
 const TONES = { success: 'good', error: 'bad', warning: 'warn', active: '' };
 
 export const loadTrade = () => Promise.all([
-    import('../../src/services/WebSocketClient.js?v=108'),
-    import('../../src/services/TradingProtocol.js?v=108'),
-    import('../../src/services/RBYTrading.js?v=108'),
-    import('../../src/services/GSCTrading.js?v=108'),
-    import('../../src/services/GSCTradingKOR.js?v=108'),
-    import('../../src/services/RBYBattling.js?v=109'),
-    import('../../src/services/GSCBattling.js?v=109'),
-    import('../../src/services/VcConnection.js?v=112'),
-    import('../../src/services/VcTrading.js?v=111'),
-    import('../../src/services/RBYCableClub.js?v=109'),
-    import('./cable-club.js?v=130'),
-]).then(([ws, protocol, rbyTrade, gscTrade, gscTradeKor, rbyBattle, gscBattle, connection, vcTrading, rbyCableClub, cableClub]) => ({
+    import('../../src/services/WebSocketClient.js?v=145'),
+    import('../../src/services/TradingProtocol.js?v=145'),
+    import('../../src/services/RBYTrading.js?v=145'),
+    import('../../src/services/GSCTrading.js?v=145'),
+    import('../../src/services/GSCTradingKOR.js?v=145'),
+    import('../../src/services/RBYBattling.js?v=145'),
+    import('../../src/services/GSCBattling.js?v=145'),
+    import('../../src/services/VcConnection.js?v=145'),
+    import('../../src/services/VcTrading.js?v=145'),
+    import('../../src/services/RBYCableClub.js?v=145'),
+    import('./cable-club.js?v=145'),
+    import('../../src/services/VcTable.js?v=145'),
+]).then(([ws, protocol, rbyTrade, gscTrade, gscTradeKor, rbyBattle, gscBattle, connection, vcTrading, rbyCableClub, cableClub, table]) => ({
     WebSocketClient: ws.WebSocketClient,
     TradingProtocol: protocol.TradingProtocol,
     RBYTrading: rbyTrade.RBYTrading,
@@ -83,16 +59,17 @@ export const loadTrade = () => Promise.all([
     enterRbyCableClub: rbyCableClub.enterRbyCableClub,
     linkMenuChoice: rbyCableClub.linkMenuChoice,
     meetAtLinkMenu: cableClub.meetAtLinkMenu,
+    shareTable: table.shareTable,
 }));
 
 let emulatorModules = null;
 const loadEmulator = async () => (emulatorModules ??= await Promise.all([
-    import('../../src/emulator/GameBoyEmulator.js?v=109'),
-    import('../../src/emulator/EmulatorInput.js?v=109'),
-    import('../../src/emulator/GameStore.js?v=108'),
-    import('../../src/emulator/GameClock.js?v=108'),
-    import('../../src/emulator/RomInfo.js?v=108'),
-    import('../../src/services/VcEmulatorLink.js?v=109'),
+    import('../../src/emulator/GameBoyEmulator.js?v=145'),
+    import('../../src/emulator/EmulatorInput.js?v=145'),
+    import('../../src/emulator/GameStore.js?v=145'),
+    import('../../src/emulator/GameClock.js?v=145'),
+    import('../../src/emulator/RomInfo.js?v=145'),
+    import('../../src/services/VcEmulatorLink.js?v=145'),
 ]).then(([core, input, store, clock, info, link]) => ({
     GameBoyEmulator: core.GameBoyEmulator,
     EmulatorInput: input.EmulatorInput,
@@ -121,18 +98,16 @@ const ICONS = {
  * host: { $, log(source, text), setLine(id, text, tone), twice(button, warning, action), describe(error), remember(key, value),
  * remembered(key), render() (the whole page), path() (the shown one), board() (resolves with the board in its 3DS mode, VcBoard),
  * boardBlocker(what) (why the board cannot link with the 3DS now for `what`, or null), adapter() (the GB-Link: { link, passive }, or null),
- * adapterBlocker() (why the GB-Link cannot carry a Game Boy's link now, or null), done() (a Game Boy's run through this computer
+ * alone() (a Game Boy plays without this page), adapterBlocker() (why the GB-Link cannot carry a Game Boy's link now, or null), done() (a Game Boy's run through this computer
  * is over) }.
  */
 export function createVcSide(host) {
     const { $ } = host;
     const settings = new SettingsManager();
     const s = {
-        gen: host.remembered(GEN_STORE) === '1' ? 1 : 2,
-        kind: host.remembered(KIND_STORE) === 'battle' ? 'battle' : 'link',
         starting: null,     // pool | online | computer | emu, while the board is readied for it
         // the 3DS with the pool, online or with the Game Boy (computer): { what, kind, players, sockets, connection, gbLink, done,
-        // headline, hint, tone (the 3DS's), gb: { headline, hint, tone } (the Game Boy's), progress, turn }
+        // seated (the players that are in the room), headline, hint, tone (the 3DS's), gb: { headline, hint, tone } (the Game Boy's), progress, turn }
         run: null,
         notes: {},          // pool | online | computer | emu -> { text, tone }: how the last one ended, or why it did not start
         watched: null,      // the board whose reports of its link are followed
@@ -152,28 +127,28 @@ export function createVcSide(host) {
         const chosen = Number(settings.get('language'));
         return LANGUAGES.includes(chosen) ? chosen : 2;
     };
-    // Korea got Gold and Silver only: Korean with Gen 1 picked is one of them in the Time Capsule, which only trades
-    const koreanCapsule = () => s.gen === 1 && language() === KOREAN;
-    const onlineKind = () => (koreanCapsule() ? 'link' : s.kind);
     // The Game Boy's game, through this computer: the 3DS's language (`of3ds`) unless another was picked
     const gbLanguage = (of3ds = language()) => {
         const chosen = Number(host.remembered(GB_LANGUAGE_STORE));
         return LANGUAGES.includes(chosen) ? chosen : of3ds;
     };
-    // The 3DS's game's language: its room's (roomLanguage), else the one picked. A picked one the room contradicts becomes the
-    // room's, so that the picker shows what the 3DS plays. A Korean pick stands in Gen 1: Korea got Gold and Silver only, so it is one
-    // of them in the Time Capsule, whose room is not a Korean Gen 1 title's.
+    // The 3DS's game's language: the one picked, unless the room is another language family's. The picker then shows the room's, English
+    // for a Western one.
     function gameLanguage(room, log) {
         const picked = language();
-        const ofRoom = room?.commId ? roomLanguage(room.commId) : null;
-        if (!ofRoom || (room.gen === 1 && picked === KOREAN)) return picked;
-        if (ofRoom !== picked) {
-            log(`the 3DS's room is a ${LANGUAGE_NAMES[ofRoom]} game's, not ${LANGUAGE_NAMES[picked]} as picked: it plays as ${LANGUAGE_NAMES[ofRoom]}`);
-            settings.set('language', ofRoom);
-            render();
-        }
+        const family = roomFamily(room?.commId);
+        if (!family || family === languageFamily(picked)) return picked;
+        const ofRoom = { japanese: JAPANESE, korean: KOREAN, western: ENGLISH }[family];
+        log(`the 3DS's room is not a ${LANGUAGE_NAMES[picked]} game's: it plays as ${LANGUAGE_NAMES[ofRoom]}${family === 'western' ? ', or pick its language' : ''}`);
+        settings.set('language', ofRoom);
+        render();
         return ofRoom;
     }
+    // The id of a room the 3DS can join as Player 1, or null
+    const colosseumToHost = (gen, lang) => {
+        const title = colosseumTitle(gen, lang);
+        return title === null ? null : (title << 8) | Number(host.remembered(CONSOLE_BYTE_STORE) ?? RETAIL_BYTE);
+    };
     const verbose = () => Boolean(settings.get('verbose'));
     const busy = () => Boolean(s.run || s.link || s.starting);
 
@@ -215,7 +190,7 @@ export function createVcSide(host) {
     }
 
     function startError(error) {
-        if (error?.code === 'no-key') return 'The board needs the 3DS key from step 1.';
+        if (error?.code === 'no-key') return 'The board needs the 3DS key first.';
         if (error?.code === 'raw-unsupported') return 'Update the ESP32 board firmware to use the VC-side Gen 1 battle payload.';
         if (error?.code === 'host-room-unsupported') return 'Update the ESP32 board firmware to host a 3DS room.';
         return `The link to the 3DS did not start: ${host.describe(error)}`;
@@ -230,6 +205,11 @@ export function createVcSide(host) {
         return host.boardBlocker(what);
     }
 
+    // As at pokemon.gblink.io, battles are buffered until the player sets it otherwise
+    const playsBuffered = (kind) => Boolean(settings.get(BUFFERED[kind]) ?? (kind === 'battle'));
+    const onlineGen = () => (host.remembered(ONLINE_GEN_STORE) === '1' ? 1 : 2);
+    const onlineKind = () => (host.remembered(ONLINE_KIND_STORE) === 'battle' ? 'battle' : 'link');
+
     function roomCode() {
         const code = $('vc-room').value.trim();
         return /^\d{1,5}$/.test(code) ? code.padStart(5, '0') : null;
@@ -237,7 +217,9 @@ export function createVcSide(host) {
 
     // The trade code for one player: the 3DS through the board (vc, `link` a VcConnection), or a Game Boy through the GB-Link
     // `game`: the 3DS's game once it is in the room (VcTrading.js); `inRoom`: the Game Boy is too
-    function playerCode(m, link, ws, { gen, kind, lang, vc, log, game = null, inRoom = false, battleRole = null }) {
+    // `buffered`: a 3DS's battle goes buffered whatever the board can do. `online`: the run whose player has a mode of their own
+    // and answers for it. `openRoom`: VcTrading.js
+    function playerCode(m, link, ws, { gen, kind, lang, vc, log, game = null, inRoom = false, battleRole = null, buffered: vcBuffered, online = null, openRoom = null }) {
         const battle = kind === 'battle';
         const options = {
             language: lang,
@@ -249,10 +231,13 @@ export function createVcSide(host) {
             crashOnSyncDrop: settings.get('crashOnSyncDrop'),
             inRoom,
         };
-        // The 3DS plays buffered only, which it forces on the other player: a mode it asks for is never taken
-        if (vc) options.negotiationPrompt = async () => false;
-        // A Game Boy with the 3DS plays buffered from the start
-        const buffered = vc ? settings.get(battle ? 'isBufferedBattle' : 'isBuffered') : true;
+        if (online) {
+            options.negotiationPrompt = (mode) => askMode(online, mode === 'Buffered');
+            options.onNegotiationWait = (mode) => waitForMode(online, mode && mode === 'Buffered');
+        }
+        const prefersBuffered = online ? playsBuffered(kind) : null;
+        // A Game Boy with the 3DS plays buffered, unless the two share a table (VcTable.js)
+        const buffered = !vc;
         const sanity = settings.get('doSanityChecks');
         if (battle) {
             const Battle = gen === 1 ? m.RBYBattling : m.GSCBattling;
@@ -265,21 +250,48 @@ export function createVcSide(host) {
             if (vc) m.useVcForBattle(protocol, link, gen, {
                 game,
                 canBePlayer1: Boolean(battleRole?.canBeMaster),
+                prefersPlayer1: Boolean(online),
+                buffered: vcBuffered,
+                roomOpen: true,
+                openRoom,
+                prefersBuffered,
             });
             return protocol;
         }
         const Trade = gen === 1 ? m.RBYTrading : lang === KOREAN ? m.GSCTradingKOR : m.GSCTrading;
         const more = gen === 2 ? { convertToEggs: settings.get('convertToEggs') } : {};
         const protocol = new Trade(link, ws, log, kind, buffered, sanity, { ...options, maxLevel: settings.get('maxLevel'), ...more });
-        if (vc) m.useVcForTrade(protocol, link, gen, { game });
+        if (vc) m.useVcForTrade(protocol, link, gen, { game, roomOpen: true, openRoom, prefersBuffered });
         return protocol;
+    }
+
+    // A player's game is in the room once this returns: the next step is its table
+    function watchRoom(run, protocol) {
+        const enter = protocol.enterRoom;
+        protocol.enterRoom = async function (...args) {
+            const entered = await enter.apply(this, args);
+            if (entered !== false) {
+                run.seated.add(this);
+                renderRun(run.what);
+            }
+            return entered;
+        };
+    }
+
+    // The step a run is at, from 0: the card's own steps (index.html)
+    function runStep(run) {
+        const seated = run.players.length > 0 && run.players.every((player) => run.seated.has(player));
+        if (run.what === 'pool') return seated ? 1 : 0;
+        if (run.what === 'online') return seated ? 2 : run.opened ? 1 : 0;
+        return !run.gen ? 0 : seated ? 2 : 1;
     }
 
     // A player's reports into the run: `view` takes its status, `who` names it in the progress when there are two
     function follow(run, protocol, view, who = '') {
+        watchRoom(run, protocol);
         protocol.onStatus = (text, type = 'active', detail = '') => {
             view.headline = text;
-            view.hint = detail;
+            view.hint = detail || (run.what === 'online' && !run.opened ? 'Then this page says whether to host or join a room on the 3DS.' : '');
             view.tone = TONES[type] ?? '';
             renderRun(run.what);
         };
@@ -297,58 +309,29 @@ export function createVcSide(host) {
 
     async function startRun(what) {
         if (busy() || runBlocker(what)) return;
-        const gen = s.gen;
-        const kind = what === 'pool' ? 'pool' : onlineKind();
-        const room = what === 'online' ? roomCode() : null;
+        const pool = what === 'pool';
+        const room = pool ? null : roomCode();
         if (room) host.remember(ROOM_STORE, room);
         const board = await readyBoard(what);
         if (!board) return;
         const m = await loadTrade();
 
-        let url = String(settings.get('serverUrl') || SettingsManager.DEFAULTS.serverUrl).replace(/\/+$/, '');
-        url += kind === 'pool' ? `/pool${gen}` : kind === 'battle' ? `/bttl${gen}/${room}` : `/link${gen}/${room}`;
         const ws = new m.WebSocketClient();
         const connection = new m.VcConnection(board);
         const log = (text) => host.log('3ds', text);
-        const run = { what, kind, players: [], sockets: [ws], connection, headline: 'Host a Cable Club room on the 3DS', hint: '', tone: '', progress: null, turn: null, wake: null };
+        const run = {
+            what, kind: pool ? null : onlineKind(), gen: pool ? 0 : onlineGen(), room, players: [], seated: new Set(), sockets: [ws], connection,
+            headline: pool ? 'Host a Cable Club room on the 3DS' : 'Connecting to the server…',
+            hint: pool ? 'Talk to the receptionist and pick the Trade Center.' : '',
+            tone: '', progress: null, turn: null, mode: null, wake: null, opened: false,
+        };
         s.run = run;
         s.starting = null;
-        const game = koreanCapsule() ? KOREAN_CAPSULE : GAMES[gen];
-        log(kind === 'pool' ? `the 3DS's ${game} trades with the pool` : `the 3DS's ${game} ${kind === 'battle' ? 'battles' : 'trades'} in room ${room}`);
+        log(pool ? 'the 3DS trades with the pool' : `the 3DS goes online in room ${room}: ${run.kind === 'battle' ? 'battle' : 'trade'} in ${GAMES[run.gen]}`);
         host.render();
-        // The 3DS's room first, which tells its game's language; the server once it is joined, as the server closes a connection
-        // that stays quiet while the player sets up the 3DS
         run.done = (async () => {
-            const joined = joinedRoom(board, run);
             try {
-                await connection.start(gen, { log: verbose() });
-                const room3ds = await joined;
-                if (!room3ds) return;
-                const lang = gameLanguage(room3ds, log);
-                Object.assign(run, { headline: 'Connecting to the server…', hint: '' });
-                renderRun(what);
-                try {
-                    await ws.connect(url);
-                } catch (error) {
-                    log(`the server at ${url} did not answer${error instanceof Error ? `: ${host.describe(error)}` : ''}`);
-                    Object.assign(run, { headline: 'The trade server did not answer. Try again in a moment.', tone: 'bad' });
-                    return;
-                }
-                if (run.stopped) return;
-                ws.debug = verbose();
-                const protocol = playerCode(m, connection, ws, { gen, kind, lang, vc: true, log });
-                if (kind !== 'pool') protocol.room = room;
-                run.players = [protocol];
-                follow(run, protocol, run);
-                ws.onDisconnect = () => {
-                    if (protocol.stopTrade) return;
-                    log('the server closed the connection');
-                    run.headline = 'The server connection was lost';
-                    run.hint = 'Press Start to connect again.';
-                    run.tone = 'bad';
-                    protocol.stopTrade = true;
-                };
-                await protocol.startTrade();
+                await (pool ? tradeWithPool : playOnline)(m, run, { board, connection, ws, log });
             } catch (error) {
                 log(`stopped: ${host.describe(error)}`);
                 run.headline = startError(error);
@@ -357,6 +340,8 @@ export function createVcSide(host) {
             } finally {
                 run.wake?.();
                 endTurnWait(run);
+                endMode(run);
+                await run.vcBattle?.stop();
                 await connection.stop();
                 ws.onDisconnect = null;
                 for (const player of run.players) player.stopVEC2Flood?.();
@@ -370,12 +355,150 @@ export function createVcSide(host) {
         })();
     }
 
+    // The run's server connection at `path`; false when the server does not answer or the run was stopped meanwhile
+    async function reachServer(run, ws, path, log) {
+        Object.assign(run, { headline: 'Connecting to the server…', hint: '' });
+        host.render();
+        const server = String(settings.get('serverUrl') || SettingsManager.DEFAULTS.serverUrl).replace(/\/+$/, '');
+        const url = `${server}${path}`;
+        try {
+            await ws.connect(url);
+        } catch (error) {
+            log(`the server at ${url} did not answer${error instanceof Error ? `: ${host.describe(error)}` : ''}`);
+            Object.assign(run, { headline: 'The trade server did not answer. Try again in a moment.', tone: 'bad' });
+            return false;
+        }
+        ws.debug = verbose();
+        return !run.stopped;
+    }
+
+    async function playThrough(run, protocol, ws, log) {
+        run.players = [protocol];
+        follow(run, protocol, run);
+        ws.onDisconnect = () => {
+            if (protocol.stopTrade) return;
+            log('the server closed the connection');
+            run.headline = 'The server connection was lost';
+            run.hint = 'Press Start to connect again.';
+            run.tone = 'bad';
+            protocol.stopTrade = true;
+            run.wake?.();
+        };
+        await protocol.startTrade();
+    }
+
+    // The 3DS first: its room tells the game and its language. The server once that is known, as it closes a connection that stays
+    // quiet meanwhile.
+    async function tradeWithPool(m, run, { board, connection, ws, log }) {
+        const joined = joinedRoom(board, run);
+        await connection.start(0, { log: verbose() });
+        const room = await joined;
+        if (!room) return;
+        const { gen } = room;
+        const lang = gameLanguage(room, log);
+        run.gen = gen;
+        if (gen === 2) {
+            const opened = roomKind(room.commId ?? 0);
+            if (!opened) throw unknownRoom(room);
+            if (opened === 'battle') {
+                Object.assign(run, { headline: 'The 3DS opened the Colosseum. The pool trades: pick the Trade Center.', hint: '', tone: 'bad' });
+                return;
+            }
+        }
+        run.kind = 'pool';
+        log(`the 3DS plays ${GAMES[gen]}`);
+        if (!(await reachServer(run, ws, `/pool${gen}`, log))) return;
+        await playThrough(run, playerCode(m, connection, ws, { gen, kind: 'pool', lang, vc: true, log }), ws, log);
+    }
+
+    const unknownRoom = (room) => new Error(isKoreanTimeCapsule(room.commId)
+        ? 'Update the ESP32 board firmware to 2.6.18 or newer to trade from the Time Capsule of a Korean game.'
+        : `the 3DS's room (${(room.commId ?? 0).toString(16).padStart(8, '0')}) is not a Trade Center or a Colosseum this page knows`);
+
+    // The other player first: with them it is settled which game is Player 1 in a battle, and so whether the 3DS hosts its room
+    // (Player 2) or joins the board's (Player 1). A trade has no such seats: the 3DS hosts, at once.
+    async function playOnline(m, run, { board, connection, ws, log }) {
+        const { gen, kind } = run;
+        const lang = language();
+        if (!(await reachServer(run, ws, `/${kind === 'battle' ? 'bttl' : 'link'}${gen}/${run.room}`, log))) return;
+        const colosseum = kind === 'battle' && connection.supportsHostRoom ? colosseumToHost(gen, lang) : null;
+        const protocol = playerCode(m, connection, ws, {
+            gen, kind, lang, vc: true, log, online: run,
+            battleRole: { canBeMaster: colosseum !== null },
+            openRoom: (player1) => openRoom(run, { board, connection, lang, log }, player1 ? colosseum : null),
+        });
+        protocol.room = run.room;
+        if (gen === 1 && kind === 'battle') {
+            const enter = protocol.enterRoom;
+            protocol.enterRoom = async function (...args) {
+                const entered = await enter.apply(this, args);
+                if (entered !== false) await prepareGen1Battle(run, protocol, run.commId, log);
+                return entered;
+            };
+        }
+        await playThrough(run, protocol, ws, log);
+    }
+
+    // The 3DS's Cable Club room: its own, which the board joins, or with `hostCommId` the board's. False when it is not the game or the
+    // room that was picked, or when the run ends first.
+    async function openRoom(run, { board, connection, lang, log }, hostCommId) {
+        const { gen, kind } = run;
+        const clerk = gen === 2 ? `the ${ROOMS[kind]} receptionist` : 'the Cable Club receptionist';
+        run.opened = true;
+        Object.assign(run, hostCommId !== null
+            ? { headline: 'Join a room on the 3DS', hint: `Talk to ${clerk}, choose Join and pick GB-Link. Your game is Player 1.` }
+            : { headline: 'Host a room on the 3DS', hint: `Talk to ${clerk} and choose Host.${kind === 'battle' ? ' Your game is Player 2.' : ''}` });
+        log(hostCommId !== null ? 'the board hosts a room and the 3DS joins it as Player 1' : 'the 3DS hosts the room');
+        renderRun(run.what);
+        const joined = joinedRoom(board, run);
+        await connection.start(hostCommId !== null ? gen : 0, { log: verbose(), hostCommId });
+        const room = await joined;
+        if (!room) return false;
+        run.commId = room.commId ?? hostCommId;
+        const wrong = (headline, hint) => {
+            log(headline);
+            Object.assign(run, { headline, hint, tone: 'bad' });
+            return false;
+        };
+        if (room.gen !== gen) return wrong(`The 3DS plays ${GAMES[room.gen]}. Pick Gen ${room.gen} on this page, and tell the other player.`, '');
+        if (hostCommId !== null) return true;
+        const opened = gen === 2 ? roomKind(room.commId ?? 0) : kind;
+        if (!opened) throw unknownRoom(room);
+        if (opened !== kind) return wrong(`The 3DS opened the ${ROOMS[opened]}. Press Start and open the ${ROOMS[kind]}.`, '');
+        if (gameLanguage(room, log) !== lang) {
+            return wrong(roomFamily(room.commId) === 'western'
+                ? `The 3DS's game is not ${LANGUAGE_NAMES[lang]}. Pick its language and press Start again.`
+                : `The 3DS's game is ${LANGUAGE_NAMES[language()]}. The page is set to it now: press Start again.`, '');
+        }
+        return true;
+    }
+
+    // Red, Blue and Yellow on the 3DS take their battle's random numbers from the 3DS itself, which no other game can follow. The
+    // battle code goes in at the table (Gen1VcBattle.js), so that the 3DS uses the list both games share.
+    async function prepareGen1Battle(run, protocol, commId, log) {
+        const { Gen1VcBattle, supportsGen1VcBattle } = await import('../../src/services/Gen1VcBattle.js?v=145');
+        if (!supportsGen1VcBattle(commId)) throw new Error('This page has no battle code for the 3DS’s game.');
+        const battle = new Gen1VcBattle({
+            vcLink: run.connection,
+            vcProtocol: protocol,
+            commId,
+            stopped: () => Boolean(run.stopped),
+            log,
+            onStatus: (side, view) => {
+                Object.assign(run, view);
+                renderRun(run.what);
+            },
+        });
+        await battle.arm();
+        run.vcBattle = battle.attachOnline();
+    }
+
     // The 3DS and the Game Boy on the GB-Link as two players in a room in this page. Normally the board joins the 3DS's room, so
     // the 3DS hosts and plays Player 2. The host action instead has the board open a Gen 1 room for the 3DS to join, which fixes
     // the 3DS as Player 1 and the Game Boy as Player 2.
     async function startComputer(hostRoom = false) {
         if (busy() || runBlocker('computer')) return;
-        const hostCommId = hostRoom ? GEN1_HOST_ROOMS[language()] : null;
+        const hostCommId = hostRoom ? colosseumToHost(1, language()) : null;
         if (hostRoom && !hostCommId) {
             s.notes.computer = { text: 'Korean has no Gen 1 Virtual Console game. Pick a Japanese or Western 3DS language.', tone: 'bad' };
             host.render();
@@ -386,7 +509,7 @@ export function createVcSide(host) {
         const m = await loadTrade();
         const adapter = host.adapter();
         if (!adapter) {
-            s.notes.computer = { text: host.adapterBlocker() ?? 'Connect the GB-Link adapter in step 2.', tone: 'bad' };
+            s.notes.computer = { text: host.adapterBlocker() ?? 'Connect the GB-Link adapter first.', tone: 'bad' };
             s.starting = null;
             host.done();
             host.render();
@@ -397,7 +520,7 @@ export function createVcSide(host) {
         const log = (text) => host.log('3ds', text);
         const gbLog = (text) => host.log('gb', text);
         const run = {
-            what: 'computer', kind: null, gen: 0, players: [], sockets: [], connection, gbLink: null, hosting: hostRoom,
+            what: 'computer', kind: null, gen: 0, players: [], seated: new Set(), sockets: [], connection, gbLink: null, hosting: hostRoom,
             headline: hostRoom ? 'Hosting a Gen 1 room on the board' : 'Host a Cable Club room on the 3DS',
             hint: hostRoom
                 ? 'On the 3DS, choose Join in the Virtual Console link menu. The board will then drive the Game Boy as Player 2.'
@@ -437,8 +560,9 @@ export function createVcSide(host) {
                 let gen1VcModule = null;
                 if (gen === 2) {
                     kind = roomKind(room.commId ?? 0);
-                    if (!kind) throw new Error(`the 3DS's room (${(room.commId ?? 0).toString(16).padStart(8, '0')}) is not a Trade Center or a Colosseum this page knows`);
+                    if (!kind) throw unknownRoom(room);
                     log(`the 3DS's room is a Gen 2 game's ${ROOMS[kind]}`);
+                    Object.assign(run, { headline: 'Linking with the 3DS…', hint: '' });
                 } else {
                     // Gen 1 rooms do not say whether they trade or battle. Both games wait at the room menu;
                     // the first player to choose is followed by the other, and the chosen room decides the path.
@@ -483,7 +607,7 @@ export function createVcSide(host) {
                         if (!hostedByBoard && !adapter.passive) {
                             throw new Error('A 3DS-hosted Gen 1 battle needs the Game Boy as Player 1, with GB-Link firmware 3.0 or newer for passive link mode.');
                         }
-                        gen1VcModule = await import('../../src/services/Gen1VcBattle.js?v=135');
+                        gen1VcModule = await import('../../src/services/Gen1VcBattle.js?v=145');
                         vcBattleSupported = gen1VcModule.supportsGen1VcBattle(room.commId);
                         if (!vcBattleSupported) {
                             if (!adapter.passive) {
@@ -522,7 +646,7 @@ export function createVcSide(host) {
                 const gbRole = gen === 1 && kind === 'battle'
                     ? { canBeMaster: hostedByBoard ? false : undefined } : null;
                 const protocol = playerCode(m, connection, ws, {
-                    gen, kind, lang, vc: true, log, game, battleRole: vcRole,
+                    gen, kind, lang, vc: true, log, game, battleRole: vcRole, buffered: gen === 1 ? true : undefined,
                 });
                 const gbProtocol = playerCode(m, gbLink, gbWs, {
                     gen, kind, lang: gbLanguage(lang), vc: false, log: gbLog, inRoom, battleRole: gbRole,
@@ -547,7 +671,7 @@ export function createVcSide(host) {
                         vcBattle.attach();
                         run.vcBattle = vcBattle;
                     } else {
-                        const { Gen1CartBattle } = await import('../../src/services/Gen1CartBattle.js?v=112');
+                        const { Gen1CartBattle } = await import('../../src/services/Gen1CartBattle.js?v=145');
                         const cartBattle = new Gen1CartBattle({
                             gbLink,
                             seed,
@@ -562,6 +686,8 @@ export function createVcSide(host) {
                         run.cartBattle = cartBattle;
                     }
                 }
+                // Each game gets the other's party at the first table. A Gen 1 battle has its own way (Gen1VcBattle.js)
+                if (connection.readsAhead && !(gen === 1 && kind === 'battle')) m.shareTable(protocol, gbProtocol);
                 const players = [protocol, gbProtocol];
                 Object.assign(run, { players, sockets: [ws, gbWs] });
                 if (!inRoom) run.gb.headline = 'Go to the Cable Club on the Game Boy';
@@ -637,6 +763,7 @@ export function createVcSide(host) {
                 if (state?.room === ROOM.JOINED && (state.gen === 1 || state.gen === 2)) finish(snapshot(state));
             };
             const finish = (room) => {
+                if (room?.commId && !room.hosting) host.remember(CONSOLE_BYTE_STORE, room.commId & 0xFF);
                 board.removeEventListener('state', check);
                 board.removeEventListener('disconnected', gone);
                 run.wake = null;
@@ -679,6 +806,7 @@ export function createVcSide(host) {
     function halt(run) {
         run.stopped = true;
         run.wake?.();
+        endMode(run);
         for (const player of run.players) player.stopTrade = true;
         for (const socket of run.sockets) {
             socket.onDisconnect = null;
@@ -724,6 +852,36 @@ export function createVcSide(host) {
         renderRun(run.what);
     }
 
+    // The other player's mode is not this one's, and this player decides first. Without an answer the 3DS takes the other mode, in
+    // time for the other player's page, which only waits half a minute: the countdown keeps its pace in a background tab.
+    function askMode(run, buffered) {
+        endMode(run);
+        return new Promise((resolve) => {
+            run.mode = { asked: true, buffered, left: MODE_ANSWER_S, resolve, timer: setTimer(() => {
+                if (!run.mode) return;
+                if (--run.mode.left <= 0) endMode(run);
+                renderRun(run.what);
+            }, 1000, { repeat: true }) };
+            renderRun(run.what);
+        });
+    }
+
+    // `buffered`: the mode the other player has while they decide; null once they have
+    function waitForMode(run, buffered) {
+        endMode(run);
+        if (buffered !== null && !run.stopped) run.mode = { asked: false, buffered };
+        renderRun(run.what);
+    }
+
+    function endMode(run, change = true) {
+        const mode = run.mode;
+        if (!mode) return;
+        if (mode.timer) clearTimer(mode.timer);
+        run.mode = null;
+        mode.resolve?.(change);
+        renderRun(run.what);
+    }
+
     // ------------------------------------------------------------ the game in this page
 
     async function emulator() {
@@ -765,7 +923,7 @@ export function createVcSide(host) {
     async function play({ id, name, rom, save, saveSize = 0, unsaved = false }) {
         if (s.emuStarting) return false;
         if (s.link || s.starting === 'emu') {
-            s.emuNote = { text: 'Stop the link in step 3 before changing the game or its save.', tone: 'warn' };
+            s.emuNote = { text: 'Stop the link with the 3DS before changing the game or its save.', tone: 'warn' };
             renderEmu();
             return false;
         }
@@ -936,7 +1094,7 @@ export function createVcSide(host) {
     function emuLinkBlocker() {
         if (s.link || s.starting) return null;
         if (s.run) return 'The 3DS is already linked. Stop that first.';
-        if (!s.game) return 'Start a game in step 2.';
+        if (!s.game) return 'Start a game first.';
         return host.boardBlocker('emu');
     }
 
@@ -985,10 +1143,10 @@ export function createVcSide(host) {
         if (!s.link) return null;
         const state = s.boardState;
         if (!state || state.room === ROOM.SCAN) {
-            return { headline: 'Looking for the 3DS\'s room', hint: 'Open a room in the 3DS\'s Cable Club, and talk to the receptionist in this page\'s game.', tone: '' };
+            return { plain: true, step: 0 };
         }
-        if (state.room !== ROOM.JOINED) return { headline: 'Joining the 3DS\'s room…', hint: '', tone: '' };
-        return { headline: 'Linked with the 3DS', hint: `Gen ${state.gen}, wireless channel ${state.channel}. Keep this tab open while you play.`, tone: 'good' };
+        if (state.room !== ROOM.JOINED) return { headline: 'Joining the 3DS\'s room…', hint: '', tone: '', step: 0 };
+        return { plain: true, step: 1 };
     }
 
     // ------------------------------------------------------------ drawing
@@ -1059,54 +1217,46 @@ export function createVcSide(host) {
         $('vc-emu-unsaved').hidden = !s.unsaved;
         for (const id of ['vc-emu-load-save', 'vc-emu-reset', 'vc-emu-change']) {
             $(id).disabled = linking;
-            $(id).title = linking ? 'Stop the link in step 3 first.' : '';
+            $(id).title = linking ? 'Stop the link with the 3DS first.' : '';
         }
         host.setLine('vc-emu-status', s.emuNote?.text ?? (s.emuStarting ? 'Starting the game…' : ''), s.emuNote?.tone ?? '');
-        $('vc-emu-dot').className = `dot ${s.emuStarting ? 'busy' : game ? 'good' : ''}`.trim();
         renderEmuLink();
     }
 
     function renderEmuLink() {
         const view = emuLinkView();
         const blocker = emuLinkBlocker();
-        $('vc-emu-session').hidden = !view;
-        if (view) {
-            $('vc-emu-headline').textContent = view.headline;
-            $('vc-emu-hint').textContent = view.hint;
-            $('vc-emu-session').className = `session ${view.tone}`.trim();
-        }
-        $('vc-emu-link-dot').className = `dot ${s.starting === 'emu' ? 'busy' : view ? (view.tone === 'good' ? 'good' : 'busy') : ''}`.trim();
+        $('vc-emu-headline').textContent = view?.headline ?? '';
+        $('vc-emu-hint').textContent = view?.hint ?? '';
+        drawPlaySteps($('vc-emu-steps'), $('vc-emu-session'), { at: view?.step ?? -1, live: Boolean(view?.headline) });
         $('vc-emu-link-start').hidden = Boolean(s.link);
         $('vc-emu-link-start').disabled = Boolean(blocker) || busy();
         $('vc-emu-link-stop').hidden = !s.link;
         const note = s.notes.emu;
-        if (s.link) host.setLine('vc-emu-link-status', 'Carrying the link. Keep this tab open.', 'good');
+        if (s.link) host.setLine('vc-emu-link-status', view.step ? 'Linked with the 3DS. Keep this tab open.' : 'Looking for the 3DS’s room. Keep this tab open.', 'good');
         else if (note) host.setLine('vc-emu-link-status', note.text, note.tone);
-        else host.setLine('vc-emu-link-status', blocker ?? 'Ready.');
+        else host.setLine('vc-emu-link-status', blocker);
     }
 
-    // Through this computer the 3DS's room picks the generation. Korea got Gold and Silver only: with Gen 1 picked, Korean is one of
-    // them in the Time Capsule, which trades as Gen 1 with the other languages' games.
+    // The 3DS's room tells the generation, and whether the game is Japanese, Western or Korean
     function renderGamePick(prefix) {
         const locked = busy();
         const select = $(`${prefix}-language`);
-        const gen1 = prefix !== 'vc-computer' && s.gen === 1;
-        select.querySelector(`option[value="${KOREAN}"]`).textContent = gen1 ? 'Korean (Time Capsule)' : 'Korean';
         select.value = String(language());
         select.disabled = locked;
         if (prefix === 'vc-computer') {
             $('vc-computer-gb-language').value = String(gbLanguage());
             $('vc-computer-gb-language').disabled = locked;
-            return;
-        }
-        for (const button of $(`${prefix}-gen`).children) {
-            button.setAttribute('aria-pressed', String(Number(button.dataset.gen) === s.gen));
-            button.disabled = locked;
         }
     }
 
     function runStatus(run) {
-        if (run.what !== 'computer') return { text: 'Linked through the board. Keep this tab open.', tone: 'good' };
+        if (run.what !== 'computer') {
+            if (!run.gen) return { text: 'Waiting for the 3DS’s room. Keep this tab open.', tone: '' };
+            if (!run.kind) return { text: `Linked with ${GAMES[run.gen]}. Keep this tab open.`, tone: 'good' };
+            if (run.what === 'pool') return { text: `${GAMES[run.gen]} trades with the pool. Keep this tab open.`, tone: 'good' };
+            return { text: `Room ${run.room}: ${run.kind === 'battle' ? 'battle' : 'trade'} in ${GAMES[run.gen]}. Keep this tab open.`, tone: 'good' };
+        }
         if (!run.gen) {
             return {
                 text: run.hosting
@@ -1125,7 +1275,10 @@ export function createVcSide(host) {
         const blocker = runBlocker(what);
         const tone = !run ? '' : !run.gb ? run.tone
             : run.tone === 'bad' || run.gb.tone === 'bad' ? 'bad' : run.tone === 'good' && run.gb.tone === 'good' ? 'good' : '';
-        $(`vc-${what}-session`).hidden = !run;
+        // Until the 3DS's room is found the step says all there is to do
+        drawPlaySteps($(`vc-${what}-steps`), $(`vc-${what}-session`), {
+            list: what === 'computer' && host.alone() ? 'alone' : 'page', at: run ? runStep(run) : -1, live: Boolean(run?.gen),
+        });
         if (run) {
             $(`vc-${what}-headline`).textContent = run.headline;
             $(`vc-${what}-hint`).textContent = run.hint;
@@ -1142,31 +1295,43 @@ export function createVcSide(host) {
                 $(`vc-${what}-progress-label`).textContent = `${progress.label}: ${progress.done} / ${progress.total}`;
             }
         }
-        // The Game Boy tab's dot shows the board on its own (app.js) unless this page carries the link
-        const dot = `dot ${s.starting === what ? 'busy' : run ? (tone === 'bad' ? 'bad' : tone === 'good' ? 'good' : 'busy') : ''}`.trim();
-        if (what !== 'computer') $(`vc-${what}-dot`).className = dot;
-        else if (run || s.starting === what) $('vc-gb-dot').className = dot;
         $(`vc-${what}-start`).hidden = Boolean(run);
         $(`vc-${what}-start`).disabled = Boolean(blocker) || busy();
         $(`vc-${what}-stop`).hidden = !run;
         const note = s.notes[what];
         if (run) host.setLine(`vc-${what}-status`, runStatus(run).text, runStatus(run).tone);
         else if (note) host.setLine(`vc-${what}-status`, note.text, note.tone);
-        else host.setLine(`vc-${what}-status`, blocker ?? 'Ready.');
+        else host.setLine(`vc-${what}-status`, blocker);
         if (what === 'pool') return;
         if (what === 'online') {
-            for (const button of $('vc-online-kind').children) {
-                const off = button.dataset.kind === 'battle' && koreanCapsule();
-                button.setAttribute('aria-pressed', String(button.dataset.kind === onlineKind()));
-                button.disabled = busy() || off;
-                button.title = off ? 'The Time Capsule only trades.' : '';
-            }
             $('vc-room').disabled = busy();
             $('vc-room-new').disabled = busy();
+            for (const button of $('vc-online-gen').children) {
+                button.setAttribute('aria-pressed', String(Number(button.dataset.gen) === onlineGen()));
+                button.disabled = busy();
+            }
+            for (const button of $('vc-online-kind').children) {
+                button.setAttribute('aria-pressed', String(button.dataset.kind === onlineKind()));
+                button.disabled = busy();
+            }
+            renderMode(run);
         }
         const turn = run?.turn;
         $(`vc-${what}-turn`).hidden = !turn;
         if (turn) $(`vc-${what}-turn-text`).textContent = `The next turn starts in ${turn.left} s.`;
+    }
+
+    function renderMode(run) {
+        const mode = run?.mode;
+        $('vc-online-mode').hidden = !mode;
+        if (!mode) return;
+        const theirs = mode.buffered ? 'buffered' : 'unbuffered';
+        const what = run.kind === 'battle' ? 'battle' : 'trade';
+        $('vc-online-mode-text').textContent = `The other player wants ${mode.buffered ? 'a' : 'an'} ${theirs} ${what}.`;
+        $('vc-online-mode-actions').hidden = !mode.asked;
+        $('vc-online-mode-note').textContent = mode.asked
+            ? `Switches to ${theirs} by itself in ${mode.left} s.`
+            : `Yours is set to ${mode.buffered ? 'unbuffered' : 'buffered'}. They are choosing whether to switch.`;
     }
 
     function renderOptions() {
@@ -1177,11 +1342,13 @@ export function createVcSide(host) {
         $('vc-trade-names').checked = Boolean(settings.get('tradeDefaultPokemonNames'));
         $('vc-battle-names').checked = Boolean(settings.get('battleDefaultPokemonNames'));
         $('vc-turn-time').value = settings.get('battleTurnTime');
+        $('vc-buffered-trades').checked = playsBuffered('link');
+        $('vc-buffered-battles').checked = playsBuffered('battle');
         const server = settings.get('serverUrl');
         if (document.activeElement !== $('vc-server')) $('vc-server').value = server;
         $('vc-server-reset').hidden = server === SettingsManager.DEFAULTS.serverUrl;
         $('vc-verbose').checked = verbose();
-        for (const id of ['vc-max-level', 'vc-eggs', 'vc-sanity', 'vc-profanity', 'vc-trade-names', 'vc-battle-names', 'vc-turn-time', 'vc-server']) $(id).disabled = busy();
+        for (const id of ['vc-max-level', 'vc-eggs', 'vc-sanity', 'vc-profanity', 'vc-trade-names', 'vc-battle-names', 'vc-turn-time', 'vc-buffered-trades', 'vc-buffered-battles', 'vc-server']) $(id).disabled = busy();
     }
 
     function render() {
@@ -1194,37 +1361,34 @@ export function createVcSide(host) {
 
     // ------------------------------------------------------------ wiring
 
-    function chooseGen(gen) {
-        if (busy() || ![1, 2].includes(gen)) return;
-        s.gen = gen;
-        host.remember(GEN_STORE, String(gen));
-        render();
-    }
-
     function wire() {
         for (const prefix of ['vc-pool', 'vc-online', 'vc-computer']) {
-            $(`${prefix}-gen`)?.addEventListener('click', (event) => chooseGen(Number(event.target.closest('[data-gen]')?.dataset.gen)));
             $(`${prefix}-language`).addEventListener('change', (event) => { settings.set('language', Number(event.target.value)); render(); });
             $(`${prefix}-start`).addEventListener('click', () => (prefix === 'vc-computer' ? startComputer() : startRun(prefix.slice(3))));
             $(`${prefix}-stop`).addEventListener('click', () => stopRun());
         }
         $('vc-computer-gb-language').addEventListener('change', (event) => { host.remember(GB_LANGUAGE_STORE, event.target.value); render(); });
-        $('vc-online-kind').addEventListener('click', (event) => {
-            const kind = event.target.closest('[data-kind]')?.dataset.kind;
-            if (busy() || !['link', 'battle'].includes(kind)) return;
-            s.kind = kind;
-            host.remember(KIND_STORE, kind);
-            render();
-        });
         $('vc-room').value = host.remembered(ROOM_STORE) ?? '';
         $('vc-room').addEventListener('input', () => renderRun('online'));
         $('vc-room-new').addEventListener('click', () => {
             $('vc-room').value = Math.floor(Math.random() * 100000).toString().padStart(5, '0');
             renderRun('online');
         });
+        for (const [id, store, key] of [['vc-online-gen', ONLINE_GEN_STORE, 'gen'], ['vc-online-kind', ONLINE_KIND_STORE, 'kind']]) {
+            $(id).addEventListener('click', (event) => {
+                const picked = event.target.closest('button')?.dataset[key];
+                if (!picked || busy()) return;
+                host.remember(store, picked);
+                s.notes.online = null;
+                renderRun('online');
+            });
+        }
         for (const what of ['online', 'computer']) {
             $(`vc-${what}-turn-now`).addEventListener('click', () => { for (const player of s.run?.players ?? []) player.skipTurnWait?.(); });
         }
+
+        $('vc-online-mode-switch').addEventListener('click', () => { if (s.run) endMode(s.run, true); });
+        $('vc-online-mode-keep').addEventListener('click', () => { if (s.run) endMode(s.run, false); });
 
         const number = (id, key, low, high) => $(id).addEventListener('change', (event) => {
             const value = Math.round(Number(event.target.value));
@@ -1239,6 +1403,8 @@ export function createVcSide(host) {
         check('vc-profanity', 'profanityFilter');
         check('vc-trade-names', 'tradeDefaultPokemonNames');
         check('vc-battle-names', 'battleDefaultPokemonNames');
+        check('vc-buffered-trades', BUFFERED.link);
+        check('vc-buffered-battles', BUFFERED.battle);
         check('vc-verbose', 'verbose');
         $('vc-server').addEventListener('change', (event) => {
             settings.set('serverUrl', event.target.value.trim() || SettingsManager.DEFAULTS.serverUrl);
@@ -1322,7 +1488,6 @@ export function createVcSide(host) {
             dropRun(note);
             host.render();
         },
-        usesAdapter: () => s.run?.what === 'computer' || s.starting === 'computer',
         pageHidden() {
             if (s.game) s.emu?.emulator.checkSave();
         },

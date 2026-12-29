@@ -4,11 +4,11 @@
  * mail, no eggs).
  */
 
-import { RBYUtils } from './RBYUtils.js?v=108';
-import { GSCTradingText, GSCTradingData } from './GSCTradingDataUtils.js?v=108';
-import { GSCPokemonInfo } from './GSCPokemonInfo.js?v=108';
-import { GSCUtilsMisc } from './GSCUtils.js?v=108';
-import { RBYChecks } from './RBYChecks.js?v=108';
+import { RBYUtils } from './RBYUtils.js?v=145';
+import { GSCTradingText, GSCTradingData } from './GSCTradingDataUtils.js?v=145';
+import { GSCPokemonInfo } from './GSCPokemonInfo.js?v=145';
+import { GSCUtilsMisc } from './GSCUtils.js?v=145';
+import { RBYChecks } from './RBYChecks.js?v=145';
 
 export { RBYChecks };
 

@@ -68,18 +68,19 @@ static const uint16_t kStandaloneName[UDS_NAME_WORDS] = {'G', 'B', '-', 'L', 'i'
  * cartridge trades with a Gen 1 host through the Time Capsule. */
 #define COMM_ID 0x00170000u
 #define COMM_MASK 0xFFFFC000u
+#define ROOM_TITLE_KR_CAPSULE 0x1725 /* room_generation */
 
 /* GB-Link merge: the generation of a Pokemon Virtual Console title's network, 0 for any other. The comm id is 0x0017xxyy, xx from the
- * title id (PokeUDS games/vc.py, Bl4ckSh4rk's title list): Red, Green, Blue and Yellow are 0x170C to 0x171E, Gold, Silver and Crystal
- * 0x1723 to 0x1736 (Blue hosts with Red's; a Gen 2 title hosts each room under one id, whatever the title: hosting_start). yy is not
- * checked: the English titles host under 10, the Japanese Red under 90 (00170C90, heard from a retail 3DS). The
+ * title id of the family's Red, Gold (Trade Center) or Silver (Colosseum): 170C, 1723, 1724 in Japan, 1710, 1726, 1727 for every Western
+ * game, 1735, 1736 in Korea, whose Time Capsule is 1725; the others' is their Red's, a Gen 1 room. yy is the console's and not
+ * checked: 10 on a retail 3DS, 90 on one that reports itself as a development unit (as a Luma3DS setting makes it do). The
  * Japanese and Korean titles lay their names out otherwise: the wire takes the room's (room_family), and a cartridge of another
  * language than the 3DS's game garbles as it would with another cartridge. A self-paced host that leaves the generation to the board
  * (GB_START's DETECT) gets the one of the room the board joins. */
 static int room_generation(uint32_t comm_id)
 {
     const uint32_t title = comm_id >> 8;
-    if (title >= 0x170C && title <= 0x171E) return 1;
+    if ((title >= 0x170C && title <= 0x171E) || title == ROOM_TITLE_KR_CAPSULE) return 1;
     if (title >= 0x1723 && title <= 0x1736) return 2;
     return 0;
 }
@@ -89,8 +90,8 @@ static int room_generation(uint32_t comm_id)
 static int room_family(uint32_t comm_id)
 {
     const uint32_t title = (comm_id >> 8) & 0xFFFF;
-    if ((title >= 0x170C && title <= 0x170F) || (title >= 0x1723 && title <= 0x1725)) return UDS_WIRE_FAMILY_JP;
-    if (title >= 0x1735 && title <= 0x1736) return UDS_WIRE_FAMILY_KR;
+    if ((title >= 0x170C && title <= 0x170F) || (title >= 0x1723 && title <= 0x1724)) return UDS_WIRE_FAMILY_JP;
+    if (title == ROOM_TITLE_KR_CAPSULE || (title >= 0x1735 && title <= 0x1736)) return UDS_WIRE_FAMILY_KR;
     return UDS_WIRE_FAMILY_INTL;
 }
 
@@ -1520,7 +1521,7 @@ static void cable_end(const char *why)
    session is the joiner's turned around (uds-session.h, host), and the cartridge's side is the same but for the first unit: a
    host's is EF, its Start, and it goes once the 3DS has acked the host's system data (port_ready). */
 #define HOST_CHANNEL 6
-#define HOST_COMM_GEN1 0x00171010u /* Red, English */
+#define HOST_COMM_GEN1 0x00171010u /* every Western game's */
 #define HOST_COMM_GEN2 0x00172610u           /* the Trade Center (and the Time Capsule's) */
 #define HOST_COMM_GEN2_COLOSSEUM 0x00172710u
 #define GEN2_COLOSSEUM 0xD2 /* the room byte (cart_first_trade) */
@@ -2383,6 +2384,21 @@ static void peek(const struct request *request)
     s_send(UDS_EVT_GB_PEEK, request->seq, payload, sizeof(payload));
 }
 
+/* GB-Link merge: GB_AHEAD {from:u16 LE, flags:u8}: the 3DS's next block before a self-paced host exchanges its own (udsWireAhead). */
+static void ahead(const struct request *request)
+{
+    uint8_t payload[1 + UDS_GB_AHEAD_MAX];
+    size_t count = 0;
+    payload[0] = 0xFF;
+    if (s_active && !s_part.on && s_front == FRONT_XFER && request->length >= 3) {
+        const unsigned from = (unsigned)request->data[0] | ((unsigned)request->data[1] << 8);
+        service();
+        count = udsWireAhead(&s_wire, s_now, from, request->data[2] & UDS_GB_AHEAD_HOLD, payload + 1, UDS_GB_AHEAD_MAX);
+        payload[0] = (uint8_t)s_wire.phase;
+    }
+    s_send(UDS_EVT_GB_AHEAD, request->seq, payload, 1 + count);
+}
+
 /* GB_RAW mode 5: queue as many host bytes as the raw window accepts. */
 static void raw_batch(const struct request *request)
 {
@@ -2459,6 +2475,9 @@ static void handle(const struct request *request)
         break;
     case UDS_CMD_GB_PEEK: /* GB-Link merge */
         peek(request);
+        break;
+    case UDS_CMD_GB_AHEAD: /* GB-Link merge */
+        ahead(request);
         break;
     case UDS_CMD_GB_RAW: /* GB-Link merge: the VC-side ACE/raw stream */
         if (s_active && s_front == FRONT_XFER && request->length >= 1) {

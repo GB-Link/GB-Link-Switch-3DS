@@ -22,12 +22,14 @@ export const VC = {
     GB_STOP: 0x12,
     GB_PEEK: 0x14,    // {sync range, flags (bit 0: answer any other unit)} -> GB_PEEKED
     GB_RAW: 0x15,     // {mode[, bytes...]} raw payload control -> STATUS
+    GB_AHEAD: 0x16,   // {from:u16 LE, flags (bit 0: hold)} -> GB_WAITING
     STATUS: 0x82,     // {request type, result:s32 LE}
     LOG: 0x84,        // {text}
     GB_STATE: 0x90,   // {room, session (0xFF none), wire phase, generation, channel, comm id, seed, seeded, hosting}
     GB_REPLY: 0x91,   // {the slave's byte, wire phase}
     GB_STATS: 0x92,   // 10 x u32 LE
     GB_PEEKED: 0x94,  // {result (PEEK), the 3DS's unit}
+    GB_WAITING: 0x95, // {wire phase, the 3DS's units of its next block, from `from` on}
 };
 
 // What GB_PEEK found of the 3DS's next unit (uds-wire.h, enum UDSWirePeek)

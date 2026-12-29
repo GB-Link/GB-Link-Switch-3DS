@@ -617,7 +617,8 @@ static size_t beacon_frame(const struct ds *ds, uint8_t *out)
 
 #define GREEN_JP 0x00170D10u    /* Japanese Green */
 #define GOLD_KR 0x00173510u     /* Korean Gold */
-#define RED_JP 0x00170C90u      /* Japanese Red, as a retail 3DS hosts it */
+#define RED_JP 0x00170C90u      /* Japanese Red, on a 3DS that reports itself as a development unit */
+#define CAPSULE_KR 0x00172510u  /* Korean Gold and Silver in the Time Capsule */
 
 static void test_standalone_languages(void)
 {
@@ -634,6 +635,9 @@ static void test_standalone_languages(void)
     check(gbwrap_ds_room(frame, beacon_frame(gold_jp, frame), NULL) == 2, "and a Japanese Gold room as Gen 2");
     check(gbwrap_ds_room(frame, beacon_frame(gold_kr, frame), NULL) == 2, "and a Korean Gold room as Gen 2");
     check(gbwrap_ds_room(frame, beacon_frame(red, frame), NULL) == 1, "and an English Red room as before");
+    struct ds capsule_kr = *gold_kr;
+    capsule_kr.comm_id = CAPSULE_KR;
+    check(gbwrap_ds_room(frame, beacon_frame(&capsule_kr, frame), NULL) == 1, "and a Korean game's Time Capsule as Gen 1");
     struct ds red_jp = *red;
     red_jp.comm_id = RED_JP;
     check(gbwrap_ds_room(frame, beacon_frame(&red_jp, frame), NULL) == 1, "and a Japanese Red room, whose comm id ends in 90");
@@ -675,7 +679,8 @@ static void test_standalone_languages(void)
     host.commId = GOLD_JP;
     check(cart_first_accept(NULL, &host), "and a Japanese Gold room");
     check(room_family(GOLD_JP) == UDS_WIRE_FAMILY_JP && room_family(GREEN_JP) == UDS_WIRE_FAMILY_JP &&
-              room_family(GOLD_KR) == UDS_WIRE_FAMILY_KR && room_family(RED_INTL) == UDS_WIRE_FAMILY_INTL,
+              room_family(GOLD_KR) == UDS_WIRE_FAMILY_KR && room_family(RED_INTL) == UDS_WIRE_FAMILY_INTL &&
+              room_family(CAPSULE_KR) == UDS_WIRE_FAMILY_KR,
           "and the wire takes each room's language (room_joined)");
     memset(&s_cf, 0, sizeof(s_cf));
     memset(&s_air, 0, sizeof(s_air));

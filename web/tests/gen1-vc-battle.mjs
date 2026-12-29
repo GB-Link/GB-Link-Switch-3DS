@@ -12,19 +12,19 @@ import {
     supportsGen1VcBattle,
     VC_ROM_CHECKSUM_ADDRESS,
     VC_ROM_CHECKSUM_LENGTH,
-} from '../src/services/Gen1VcBattle.js?v=135';
+} from '../src/services/Gen1VcBattle.js?v=145';
 import {
     GEN1_VC_BATTLE_PROFILES,
     gen1VcProfilesForTitle,
-} from '../src/services/Gen1VcBattlePayload.js?v=131';
+} from '../src/services/Gen1VcBattlePayload.js?v=145';
 import {
     GEN1_COLOSSEUM_PROFILES,
     GEN1_UNIVERSAL_LOADER,
-} from '../src/services/Gen1BattlePayload.js?v=112';
-import { RBYUtils } from '../src/services/RBYUtils.js?v=108';
-import { RBYBattling } from '../src/services/RBYBattling.js?v=109';
-import { useVcForBattle } from '../src/services/VcTrading.js?v=111';
-import { colosseumPartyForCartridge } from '../src/services/Gen1CartBattle.js?v=112';
+} from '../src/services/Gen1BattlePayload.js?v=145';
+import { RBYUtils } from '../src/services/RBYUtils.js?v=145';
+import { RBYBattling } from '../src/services/RBYBattling.js?v=145';
+import { useVcForBattle } from '../src/services/VcTrading.js?v=145';
+import { colosseumPartyForCartridge } from '../src/services/Gen1CartBattle.js?v=145';
 
 const FD = 0xFD;
 const NO_INPUT = 0xFE;
@@ -55,7 +55,7 @@ const containsSequence = (haystack, needle) => {
     return -1;
 };
 
-class FakeVcLink {
+export class FakeVcLink {
     constructor(romChecksum = 0x047c, { version = null, batch = false, atomicPoll = false } = {}) {
         this.armed = 0;
         this.stopped = 0;

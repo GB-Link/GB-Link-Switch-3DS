@@ -1,9 +1,10 @@
 
-import { TradingProtocol } from './TradingProtocol.js?v=108';
-import { GSCUtils } from './GSCUtils.js?v=108';
-import { GSCChecks } from './GSCChecks.js?v=108';
-import { GSCJPMailConverter } from './GSCJPMailConverter.js?v=108';
-import { GSCTradingData } from './GSCTradingDataUtils.js?v=108';
+import { TradingProtocol } from './TradingProtocol.js?v=145';
+import { GSCUtils } from './GSCUtils.js?v=145';
+import { GSCChecks } from './GSCChecks.js?v=145';
+import { GSCJPMailConverter } from './GSCJPMailConverter.js?v=145';
+import { GSCTradingData } from './GSCTradingDataUtils.js?v=145';
+import { setTimer, clearTimer } from './Timers.js?v=145';
 
 export class GSCTrading extends TradingProtocol {
     static JAPANESE_LANGUAGE = 1;
@@ -42,6 +43,8 @@ export class GSCTrading extends TradingProtocol {
         // Should return a Promise that resolves to true (switch) or false (keep)
         // If not provided, auto-accepts the other player's mode
         this.negotiationPrompt = options.negotiationPrompt ?? null;
+        // (peerMode) while the other player decides about ours, null once they have
+        this.onNegotiationWait = options.onNegotiationWait ?? null;
 
 
         // Trade configuration
@@ -569,13 +572,10 @@ export class GSCTrading extends TradingProtocol {
                     this.log("Buffered Mode: Pass 1 (Ghost Trade) - Collecting our party data...");
 
                     // Try to get peer's data first (they might have sent it already)
-                    this.ws.sendGetData("FLL2");
-                    await this.sleep(500);
-                    const earlyPeerData = this.ws.recvDict["FLL2"];
+                    const earlyPeerData = await this.getEarlyPeerData();
                     if (earlyPeerData && earlyPeerData.length > 0) {
                         // Peer already sent their data - use it for better exchange
                         this.log("Peer FLL2 received early, using their data...");
-                        delete this.ws.recvDict["FLL2"];
                         this.bufferedOtherData = this.unpackFLL2(earlyPeerData);
                         this.cachedPeerPartyDecoded = false; // FLL data is raw wire form
 
@@ -1381,6 +1381,8 @@ export class GSCTrading extends TradingProtocol {
     static BASE_MAIL_INDEX = 3;
     // How long a link-paced sync exchange waits for the other player's next byte
     static SYNC_PEER_SILENCE_MS = 30000;
+    // How often a player who cancelled is looked for at the trade menu
+    static PEER_AWAY_LOOK_MS = 500;
     static MAIL_STARTER = 0x20;
     static MAIL_STARTER_KOREAN = 0x52;
     static MAIL_MESSAGE_SIZE_INT = 0x21;
@@ -1731,6 +1733,36 @@ export class GSCTrading extends TradingProtocol {
      * Both players send/receive CHC2, ACP2, SUC2 via the proxy server.
      */
     /**
+     * The other player cancelled. They can still choose again: some clients keep a player who cancels at the menu (Python's does),
+     * the others let them sit down again. `peerAway` is set until a new choice of theirs is there, which calls `onBack`.
+     */
+    setPeerAway(onBack) {
+        this.clearPeerAway();
+        this.peerAway = setTimer(() => {
+            if (this.stopTrade) this.clearPeerAway();
+            else if (this.peerChoseAgain()) {
+                this.clearPeerAway();
+                this.log('The other player has chosen again.');
+                onBack();
+            }
+        }, GSCTrading.PEER_AWAY_LOOK_MS, { repeat: true });
+    }
+
+    clearPeerAway() {
+        if (this.peerAway) clearTimer(this.peerAway);
+        this.peerAway = null;
+    }
+
+    /** Whether a choice of the other player's newer than the last one is there; asks for one when not. */
+    peerChoseAgain() {
+        const data = this.ws.recvDict[this.MSG_CHC];
+        if (data?.length >= 2 && (data[0] - this.peerCounterId + 256) % 256 <= 128) return true;
+        delete this.ws.recvDict[this.MSG_CHC];
+        this.ws.sendGetData(this.MSG_CHC);
+        return false;
+    }
+
+    /**
      * After a link trade both players accepted: tell the other player whether we need their move data on the next sit (MVS2),
      * learn whether they need ours, and set the blank-trade flags from that.
      */
@@ -1847,28 +1879,30 @@ export class GSCTrading extends TradingProtocol {
 
         // A CANCEL always closes the menu, also when the other player picked a Pokémon in the same exchange (the game alone keeps the
         // player who cancelled on CANCEL, so a cancel made before the other player reached the menu seemed lost). The other game
-        // gets the cancel and shows its menu again. That player has left, so from then on a pick there is answered with CANCEL
-        // here and goes nowhere, until CANCEL closes it too. Each choice sent still meets one of the other player's, as the
+        // gets the cancel and shows its menu again. Until that player chooses again (setPeerAway) a pick there is answered with
+        // CANCEL here and goes nowhere, and CANCEL closes it too. Each choice sent still meets one of the other player's, as the
         // Python client expects.
-        let otherLeft = false;
+        this.clearPeerAway();
+        const askForPick = () => this.onStatus?.('Pick a Pokémon on your Game Boy');
         while (!this.stopTrade) {
             // 1. Wait for our GB's selection
-            if (otherLeft) this.onStatus?.('The other player left the trade menu', 'active', 'Select CANCEL on your Game Boy, then sit at the table again.');
-            else this.onStatus?.('Pick a Pokémon on your Game Boy');
+            if (this.peerAway) this.onStatus?.('The other player cancelled', 'active', 'Wait until they choose again, or select CANCEL on your Game Boy.');
+            else askForPick();
             const ourChoice = await this.waitForChoice(this.NO_INPUT, POSSIBLE_INDEXES, 10);
 
             if (this.stopTrade) break;
 
             this.log(`Our GB selected: 0x${ourChoice.toString(16)} (Index: ${ourChoice - FIRST_TRADE_INDEX})`);
 
-            if (otherLeft) {
+            if (this.peerAway) {
                 if (ourChoice === STOP_TRADE) {
+                    this.clearPeerAway();
                     this.log("Closing the trade menu.");
                     await this.endTrade(STOP_TRADE);
                     this.onStatus?.('Trade menu closed', 'active', 'Sit at the table again to trade.');
                     break;
                 }
-                this.log("The other player left the trade menu: the Game Boy gets CANCEL back.");
+                this.log("The other player has not chosen again yet: the Game Boy gets CANCEL back.");
                 let n = await this.exchangeByte(STOP_TRADE);
                 n = await this.waitForNoData(n, STOP_TRADE, 20);
                 if (n === this.NO_DATA) n = await this.waitForNoInput(n);
@@ -1896,7 +1930,7 @@ export class GSCTrading extends TradingProtocol {
 
             const [peerChoice, peerPokemon, peerValid] = peerData;
 
-            // 5. Cancels: ours closes our menu; theirs shows ours again, and they have left
+            // 5. Cancels: ours closes our menu; theirs shows ours again
             if (ourChoice === STOP_TRADE || peerChoice === STOP_TRADE) {
                 if (ourChoice === STOP_TRADE) {
                     this.log(peerChoice === STOP_TRADE ? "Both players cancelled - closing the trade menu."
@@ -1905,8 +1939,8 @@ export class GSCTrading extends TradingProtocol {
                     this.onStatus?.('Trade menu closed', 'active', 'Sit at the table again to trade.');
                     break;
                 }
-                this.log("The other player cancelled and left the trade menu.");
-                otherLeft = true;
+                this.log("The other player cancelled.");
+                this.setPeerAway(askForPick);
                 let n = await this.exchangeByte(STOP_TRADE);
                 n = await this.waitForNoData(n, STOP_TRADE, 20);
                 if (n === this.NO_DATA) n = await this.waitForNoInput(n);
@@ -2314,6 +2348,15 @@ export class GSCTrading extends TradingProtocol {
         return this.forcesBuffered ? GSCTrading.FORCE_BUFFERED_VALUE : 0x85;
     }
 
+    get readsAhead() {
+        return Boolean(this.clientType & TradingProtocol.CLIENT_TYPE_READS_AHEAD);
+    }
+
+    async peerReadsAhead() {
+        const type = await this.waitForMessage(this.MSG_CLN, 5000);
+        return type?.length >= 4 && Boolean((type[0] | (type[1] << 8)) & TradingProtocol.CLIENT_TYPE_READS_AHEAD);
+    }
+
     async completeBufferedNegotiation() {
         // Get peer's buffered response (may already be cached)
         this.ws.sendGetData(this.MSG_BUF);
@@ -2344,6 +2387,13 @@ export class GSCTrading extends TradingProtocol {
             return;
         }
 
+        // Buffered, a 3DS waits for the other player's data before it gives its own: two of them play synchronous
+        if ((ourBuffered || peerBuffered) && this.readsAhead && await this.peerReadsAhead()) {
+            this.isBuffered = false;
+            this.log('Both players are on a 3DS: Sync mode');
+            return;
+        }
+
         // Check if modes match
         if (ourBuffered === peerBuffered) {
             this.log(`Modes match: ${ourBuffered ? 'Buffered' : 'Sync'}`);
@@ -2359,7 +2409,8 @@ export class GSCTrading extends TradingProtocol {
 
         // Step 1: Exchange negotiation values until one wins
         while (weAdapt === null && attempts < MAX_ATTEMPTS && !this.stopTrade) {
-            const ourNegValue = Math.floor(Math.random() * 256);
+            // The lower number takes the other player's mode: a client that plays either way always does
+            const ourNegValue = this.followsPeerMode ? 0 : Math.floor(Math.random() * 256);
             const negPacket = new Uint8Array([this.ownCounterId, ourNegValue]);
             this.ws.sendData(this.MSG_NEG, negPacket);
             this.log(`Sent ${this.MSG_NEG}: ${ourNegValue} [Counter: ${this.ownCounterId}]`);
@@ -2427,12 +2478,12 @@ export class GSCTrading extends TradingProtocol {
                     delete this.ws.recvDict[this.MSG_BUF];
                 }
 
-                // Poll until we get peer's response
+                // Poll until the other player has answered. There is no time limit: with one, the two sides
+                // could end in different modes
                 let gotResponse = false;
-                const startTime = Date.now();
-                const timeout = 30000;
+                this.onNegotiationWait?.(peerCurrentMode ? 'Buffered' : 'Synchronous');
 
-                while (!gotResponse && !this.stopTrade && (Date.now() - startTime < timeout)) {
+                while (!gotResponse && !this.stopTrade) {
                     await this.sleep(500);
                     this.ws.sendGetData(this.MSG_BUF);
                     const updatedBuf = await this.waitForMessage(this.MSG_BUF, 2000);
@@ -2446,19 +2497,14 @@ export class GSCTrading extends TradingProtocol {
                             gotResponse = true;
                             if (updatedBuf[1] === GSCTrading.FORCE_BUFFERED_VALUE) {
                                 this.isBuffered = true;
+                                this.onNegotiationWait?.(null);
                                 this.log('Forced a Buffered trade.');
                                 return;
                             }
                         }
                     }
                 }
-
-                if (!gotResponse) {
-                    this.log("Timeout waiting for peer's response - auto-accepting peer's mode");
-                    // Auto-accept peer's mode to ensure trade can proceed
-                    currentMode = peerCurrentMode;
-                    this.isBuffered = currentMode;
-                }
+                this.onNegotiationWait?.(null);
             }
             weAdapt = !weAdapt;
         }
@@ -2698,6 +2744,15 @@ export class GSCTrading extends TradingProtocol {
             await this.sleep(5);
         }
         return true;
+    }
+
+    /** The peer's buffered data if it is there before our first pass, or null. */
+    async getEarlyPeerData() {
+        this.ws.sendGetData(this.MSG_FLL);
+        await this.sleep(500);
+        const data = this.ws.recvDict[this.MSG_FLL] ?? null;
+        if (data) delete this.ws.recvDict[this.MSG_FLL];
+        return data;
     }
 
     /**

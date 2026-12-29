@@ -20,11 +20,11 @@
  * a page that clocks the 3DS can still put the 3DS in either battle seat.
  */
 
-import { GSCTrading } from './GSCTrading.js?v=108';
-import { TradingProtocol } from './TradingProtocol.js?v=108';
-import { GSCUtils } from './GSCUtils.js?v=108';
-import { GSCPokemonInfo } from './GSCPokemonInfo.js?v=108';
-import { GSCTradingData } from './GSCTradingDataUtils.js?v=108';
+import { GSCTrading } from './GSCTrading.js?v=145';
+import { TradingProtocol } from './TradingProtocol.js?v=145';
+import { GSCUtils } from './GSCUtils.js?v=145';
+import { GSCPokemonInfo } from './GSCPokemonInfo.js?v=145';
+import { GSCTradingData } from './GSCTradingDataUtils.js?v=145';
 
 export class GSCBattling extends GSCTrading {
     constructor(usb, ws, logger, tradeType = 'battle', isBuffered = false, doSanityChecks = true, options = {}) {
@@ -119,6 +119,7 @@ export class GSCBattling extends GSCTrading {
         // differ for a page that clocks a 3DS assigned to Player 1.
         this.isP1P2BattleMode = false;
         this._canBeMaster = typeof options.canBeMaster === 'boolean' ? options.canBeMaster : null;
+        this._prefersMaster = false;
         this._isPlayer1 = null;
         this.peerCanBeMaster = null;
         this.peerPrefersMaster = null;
@@ -372,9 +373,10 @@ export class GSCBattling extends GSCTrading {
         return this._canBeMaster ?? !!this.usb?.passiveLink;
     }
 
-    // The GB-Link adapter and the emulator have no preference: the server picks between two that can
+    // The GB-Link adapter and the emulator have no preference: the server picks between two that can, as between two 3DSs, which
+    // both prefer it
     get prefersMaster() {
-        return false;
+        return this._prefersMaster;
     }
 
     /** Whether this game is playing Player 1, independently of who owns the cable clock. */
@@ -1287,7 +1289,8 @@ export class GSCBattling extends GSCTrading {
                 this.initialNegotiationDone = true;
             }
             this.log(`Negotiation complete. Mode: ${this.isBuffered ? 'Buffered' : 'Sync'}`);
-            if (this.isBuffered) await this.determinePlayer1();
+            // Between two 3DSs the seats are settled in either mode: the page tells each player to host a room or to join one
+            if (this.isBuffered || this.sharesTable || (this.readsAhead && await this.peerReadsAhead())) await this.determinePlayer1();
         } catch (error) {
             if (!this.stopTrade) this.log(`[ERROR] Battle error: ${error.message}`);
             return;

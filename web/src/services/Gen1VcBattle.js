@@ -14,13 +14,17 @@
  * Player 1 list is captured first, forwarded to the other game, and restored
  * with the role-specific setup image. The two battle protocols then run their
  * normal buffered turn relay.
+ *
+ * The other player can also be online (no `gbProtocol`, attachOnline): the VC
+ * side goes the same way, and the parties and the list travel in the trade
+ * server's ordinary battle messages.
  */
 
-import { GEN1_COLOSSEUM_PROFILES, GEN1_UNIVERSAL_LOADER } from './Gen1BattlePayload.js?v=112';
-import { gen1VcProfilesForTitle } from './Gen1VcBattlePayload.js?v=131';
-import { wirePartyForCartridge } from './Gen1CartBattle.js?v=112';
-import { RBYUtils } from './RBYUtils.js?v=108';
-import { sleep } from './Timers.js?v=108';
+import { GEN1_COLOSSEUM_PROFILES, GEN1_UNIVERSAL_LOADER } from './Gen1BattlePayload.js?v=145';
+import { GEN1_VC_BATTLE_PROFILES, gen1VcProfilesForTitle } from './Gen1VcBattlePayload.js?v=145';
+import { wirePartyForCartridge } from './Gen1CartBattle.js?v=145';
+import { RBYUtils } from './RBYUtils.js?v=145';
+import { sleep } from './Timers.js?v=145';
 
 const FD = 0xfd;
 const NO_INPUT = 0xfe;
@@ -273,22 +277,24 @@ export class Gen1VcBattle {
     constructor({
         vcLink,
         vcProtocol,
-        gbProtocol,
+        gbProtocol = null,
         commId = null,
         stopped = () => false,
         log = () => {},
         onStatus = null,
     }) {
         if (!vcLink?.armRaw || !vcLink?.exchangeRaw) throw new Error('The 3DS link has no raw payload transport.');
-        if (!vcProtocol || !gbProtocol) throw new Error('The Gen 1 battle protocols are missing.');
+        if (!vcProtocol) throw new Error('The Gen 1 battle protocol is missing.');
         this.vcLink = vcLink;
         this.vc = vcProtocol;
         this.gb = gbProtocol;
         this.vcGame = vcProtocol.vcGame;
         this.commId = commId;
-        this.profiles = gen1VcProfilesForTitle(commId);
-        this.profile = null;
         this.language = vcProtocol.language;
+        // Every Western game opens English Red's room, so the language says which games it may be
+        this.profiles = supportsGen1VcBattle(commId)
+            ? Object.values(GEN1_VC_BATTLE_PROFILES).filter((each) => each.languageCode === this.language) : [];
+        this.profile = null;
         this.triggerProfile = GEN1_COLOSSEUM_PROFILES[LANGUAGE_KEYS[this.language]] ?? null;
         this.externalStopped = stopped;
         this.log = log;
@@ -379,6 +385,17 @@ export class Gen1VcBattle {
         return this;
     }
 
+    /** The other player is online, in either mode of the battle protocol. */
+    attachOnline() {
+        this.vc.bufferedBattle = this.vc.synchronousBattle = async () => {
+            if (!this.rawArmed) await this.arm();
+            const result = await this._runOnline();
+            this._applyProtocolParties(this.vc, result.vcParty, result.peerParty, result.random);
+            return true;
+        };
+        return this;
+    }
+
     _applyProtocolParties(protocol, own, other, random) {
         protocol.lastRandom = new Uint8Array(random);
         protocol.ownPokemon = protocol.createPartyReader(new Uint8Array(own));
@@ -431,7 +448,7 @@ export class Gen1VcBattle {
 
     /** Keeps an active Game Boy clocked with no-input units while the 3DS runs its loader. */
     async _withGbClock(work) {
-        if (this.gb.isDeviceMaster || typeof this.gb.exchangeByte !== 'function') return work();
+        if (!this.gb || this.gb.isDeviceMaster || typeof this.gb.exchangeByte !== 'function') return work();
         let running = true;
         let failure = null;
         const pump = (async () => {
@@ -490,19 +507,10 @@ export class Gen1VcBattle {
             await this.vc.readVcSectionRaw(0, sharedRandom, true);
         }
 
-        // Give the VC the language ACE trigger where the peer party belongs. It
-        // still returns its own real party and patch list while doing so.
-        const triggerWire = Uint8Array.from(this.triggerProfile.party);
-        const triggerPatches = new Uint8Array(197);
-        RBYUtils.createPatchesData(triggerWire, triggerPatches, false);
         let vcRawParty;
         let vcRawPatches;
         await this._withGbClock(async () => {
-            this._status('vc', 'Preparing the 3DS RNG bridge…', 'The trigger is being sent through the Colosseum table.', 'active');
-            this.log('3DS section 1: sending the Colosseum ACE trigger party');
-            vcRawParty = new Uint8Array(await this.vc.readVcSectionRaw(1, triggerWire, false));
-            this.log('3DS section 2: requesting the party patch list');
-            vcRawPatches = new Uint8Array(await this.vc.readVcSectionRaw(2, triggerPatches, false));
+            [vcRawParty, vcRawPatches] = await this._exchangeTrigger();
 
             // A Gen 1 VC room advertises the language family, not the game: English
             // Red, Blue and Yellow can all host under 0x1710. Identify this ROM
@@ -534,6 +542,87 @@ export class Gen1VcBattle {
         this._status('vc', 'In battle', 'Choose moves on the 3DS; the Game Boy chooses on its own screen.', 'good');
         this._status('gb', 'In battle', 'Choose moves on the Game Boy.', 'good');
         return { random: sharedRandom, vcParty, gbParty };
+    }
+
+    /** Gives the VC the language ACE trigger where the peer party belongs. It still returns its own real party and patch list. */
+    async _exchangeTrigger() {
+        const triggerWire = Uint8Array.from(this.triggerProfile.party);
+        const triggerPatches = new Uint8Array(197);
+        RBYUtils.createPatchesData(triggerWire, triggerPatches, false);
+        this._status('vc', 'Preparing the 3DS RNG bridge…', 'The trigger is being sent through the Colosseum table.', 'active');
+        this.log('3DS section 1: sending the Colosseum ACE trigger party');
+        const party = new Uint8Array(await this.vc.readVcSectionRaw(1, triggerWire, false));
+        this.log('3DS section 2: requesting the party patch list');
+        const patches = new Uint8Array(await this.vc.readVcSectionRaw(2, triggerPatches, false));
+        return [party, patches];
+    }
+
+    /**
+     * The table exchange with a player online. The VC returns its party for the trigger and then waits in the loader for as long
+     * as the other player takes, so neither mode needs a first pass here. The list is Player 1's, or the server's when both games
+     * play Player 2, and goes in with the payload.
+     */
+    async _runOnline() {
+        const { vc } = this;
+        const synchronous = !vc.isBuffered;
+        const again = vc.otherPokemon !== null;
+        const vcPlayer = vc.isPlayer1 ? 1 : 2;
+        if (synchronous && !again) {
+            vc.sendTransferSyncTransfer();
+            this._status('vc', 'Waiting for the other player to start the battle…');
+            if (!(await vc.getTransferSyncTransfer())) {
+                throw vc.stopTrade ? Object.assign(new Error('Gen 1 battle stopped'), { isStop: true })
+                    : new Error('The other player never started the battle');
+            }
+        }
+        const listed = new Uint8Array(await vc.readVcSectionRaw(0, new Uint8Array(10), true));
+        const [rawParty, rawPatches] = await this._exchangeTrigger();
+        const vcParty = Uint8Array.from(rawParty);
+        RBYUtils.applyPatches(vcParty, rawPatches, false);
+        if (!validPartyCount(vcParty)) throw new Error('The 3DS party could not be decoded.');
+
+        const fromPeer = async () => {
+            if (vc.isP1P2BattleMode && vcPlayer === 1) vc.sendP1RandomData(listed);
+            let peerSections;
+            if (again) {
+                peerSections = vc.otherPokemon.createTradingData();
+            } else if (synchronous) {
+                peerSections = [null, await vc.swapSection(1, rawParty), await vc.swapSection(2, rawPatches)];
+                vc.resetTransferSyncTransfer();
+            }
+            if (!synchronous) {
+                vc.ownPokemon = vc.createPartyReader(new Uint8Array(vcParty));
+                vc.sendBattleFllData();
+                if (!again) {
+                    const fll = await vc.forceReceiveTag(vc.MSG_FLL, false, Infinity);
+                    if (!fll) throw Object.assign(new Error('Gen 1 battle stopped'), { isStop: true });
+                    peerSections = vc.divideData(fll, vc.SPECIAL_SECTIONS_LEN);
+                }
+            }
+            // The server's list only now: it is a new one each time a player joins, and the other has joined once their data is here
+            let random = listed;
+            if (!vc.isP1P2BattleMode) random = await vc.getRandomBattle();
+            else if (vcPlayer === 2) random = await vc.getP1RandomData();
+            if (!random) throw new Error('The random list for the battle never arrived');
+            const checked = [1, 2].map((index) => {
+                if (synchronous && !again) return peerSections[index];
+                vc.prepareChecksForSection?.();
+                return vc.checkedSectionData(peerSections[index], SECTION_LENGTHS[index], vc.SECTION_FILLERS?.[index] || {},
+                    vc.getSectionChecker(index, true), index);
+            });
+            const party = Uint8Array.from(checked[0]);
+            RBYUtils.applyPatches(party, checked[1], false);
+            if (!validPartyCount(party)) throw new Error("The other player's party could not be decoded.");
+            vc.fedSections = [new Uint8Array(random), ...checked.map((section) => new Uint8Array(section))];
+            return [party, random];
+        };
+        // The 3DS plays its battle intro into the loader while the other player's data comes
+        const [[peerParty, random]] = await Promise.all([fromPeer(), this._beginVcPayload()]);
+
+        this._status('vc', 'Loading the VC RNG bridge…', 'The 3DS is installing the link-list BattleRandom overlay.', 'active');
+        await this._finishVcPayload(peerParty, random, vcPlayer);
+        this._status('vc', 'In battle', 'Choose moves on the 3DS.', 'good');
+        return { random, vcParty, peerParty };
     }
 
     async _exchangeRawBytes(bytes) {

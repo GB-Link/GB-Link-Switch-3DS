@@ -32,6 +32,7 @@
 #define GEN1_FD 0xFDu
 #define GEN1_NO_DATA 0xFEu
 #define GEN1_BATTLE_ACTION 0x60u
+#define GEN1_TRADE_CENTER_SELECT 0u
 #define GEN1_COLOSSEUM_SELECT 0x01u
 
 enum command_kind {
@@ -97,6 +98,7 @@ struct gen1_battle {
     struct UDSWire *wire;
     bool installed;
     bool eligible;
+    bool trading; /* the Trade Center was picked: its table exchange is the Game Boy's own */
     bool vc_p1;
     enum gen1_battle_stage stage;
     bool config_reported;
@@ -1151,6 +1153,7 @@ static void hook_menu_done(void *context, struct UDSWire *wire)
     const bool colosseum = g.eligible && g.trigger && (selected & 0x0Cu) && (selected & 0x03u) == GEN1_COLOSSEUM_SELECT;
     trace(wire, "gen1: menu done selection=%02X cartPressed=%d eligible=%d colosseum=%d", selected,
           wire->cartPress, g.eligible, colosseum);
+    g.trading = (selected & 0x0Cu) && (selected & 0x03u) == GEN1_TRADE_CENTER_SELECT;
     if (colosseum) {
         arm_colosseum_cycle(wire, "Colosseum selected");
     } else if (g.stage == GEN1_BATTLE_WAITING) {
@@ -1248,7 +1251,7 @@ void gen1BattleConfigure(struct UDSWire *wire, bool eligible, uint32_t comm_id)
     g.language = language;
     g.trigger = trigger;
     if (g.stage == GEN1_BATTLE_DONE) return;
-    if (g.stage == GEN1_BATTLE_OFF) g.stage = GEN1_BATTLE_WAITING;
+    if (g.stage == GEN1_BATTLE_OFF && !g.trading) g.stage = GEN1_BATTLE_WAITING;
 }
 
 enum gen1_battle_stage gen1BattleStage(const struct UDSWire *wire)

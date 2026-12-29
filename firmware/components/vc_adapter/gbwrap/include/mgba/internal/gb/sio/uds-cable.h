@@ -74,7 +74,7 @@ struct UDSCable {
 	uint32_t syncTailMs;
 	uint32_t syncStartMs;
 	uint32_t syncHeardMs; // GB-Link merge: when the host's last unit of this sync was read
-	bool syncPatient; // GB-Link merge: the sync never times out (a battle's turn waits for the host's player, see udsCableSync)
+	bool syncPatient; // GB-Link merge: the sync never times out: the host's player may still be choosing (see udsCableSync)
 	uint8_t syncHigh; // the high nybble of the syncs' bytes: 60 in Gen 1, 60/70/80 in Gen 2 by link mode (set per sync)
 	int syncNybble;
 

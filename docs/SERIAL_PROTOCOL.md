@@ -1,9 +1,8 @@
 # FRLG Serial Bridge Protocol v1
 
 This specification defines the protocol between the C# host and the wireless bridge device. The device
-model plays no part in compatibility decisions. The version 1 reference implementations are in
-`firmware/esp32-c6/main/` and `firmware/esp32-c3/main/` (`ldn_wire.c`, `ldn_control.c`, `ldn_udp.c`), with
-the `firmware/bridge-common/` sources shared by the S3 and C6 bridges and the `firmware/esp32/main/` port, all derived from the C3 implementation;
+model plays no part in compatibility decisions. The version 1 reference implementation for every chip is in
+`firmware/common/` (`ldn_wire.c`, `ldn_control.c`, `ldn_udp.c`);
 the host implementation is in `host/core/SerialProtocol.cs` and `host/core/TradeSession.cs`.
 Paths in this document are relative to the repository root.
 
@@ -314,6 +313,7 @@ Type 8 is accepted without a session check and is not acknowledged; type 9 has r
 | `0x13` GB_PICO | host -> device | a GB-Link frame, as the GB-Link the board clocks |
 | `0x14` GB_PEEK | host -> device | `range:1 \| flags:1`: a look at the 3DS's next byte -> GB_PEEKED |
 | `0x15` GB_RAW | host -> device | `mode:1`: 0 stop, 1 arm after the three table blocks, 2 query unsent raw bytes, 3 read one 3DS raw reply (or -1), 4 clear raw replies -> STATUS |
+| `0x16` GB_AHEAD | host -> device | `from:2 \| flags:1` (2.6.18 on, `from` LE): the 3DS's next table block before the host sends its own -> GB_WAITING |
 | `0x82` STATUS | device -> host | `request type:1 \| result:4` (signed, LE; 0 is success) |
 | `0x84` LOG | device -> host | text |
 | `0x90` GB_STATE | device -> host | `room:1 \| session:1 \| phase:1 \| generation:1 \| channel:1 \| comm id:4 \| seed:4 \| seeded:1`, when it changes; `comm id` (2.3.1 on, LE) is the joined room's, 0 before; `seed` (2.3.5 on, LE) is the session's battle seed once `seeded` is 1 |
@@ -321,6 +321,7 @@ Type 8 is accepted without a session check and is not acknowledged; type 9 has r
 | `0x92` GB_STATS | device -> host | ten counters, every 5 s |
 | `0x93` GB_PICO | device -> host | a GB-Link frame for the GB-Link the host stands in for |
 | `0x94` GB_PEEKED | device -> host | `result:1 \| byte:1` |
+| `0x95` GB_WAITING | device -> host | `phase:1 \| units`: the wire's phase, then up to 512 units |
 
 GB_START's `title` is the game's cartridge header title (offset 0x134), which tells the
 board the game's generation, and `name` is the name the 3DS shows, ten UTF-16LE units.
@@ -398,4 +399,12 @@ meanwhile, so that its game goes on to its next one. `result`:
 | 1 | `byte` was another byte, answered |
 | 2 | `byte` is another byte, left (flags bit 0 clear) |
 | 3 | nothing from the 3DS yet |
+
+GB_AHEAD does the same for a block at the table. A 3DS sends nearly all of its block before it
+needs the other side's, and then waits for it as long as it takes, so a host can read the
+3DS's party, give it to the other game, and only then exchange the block with the real party
+in it. GB_WAITING holds the units that no transfer has taken yet, from the one numbered `from`;
+nothing is consumed. Flags bit 0 also keeps the block from opening. Each request keeps the
+block phase going, which otherwise ends after 400 ms without a transfer, so a host that
+waits repeats it. Firmware that answers it lists `vc-ahead` in its capabilities.
 | 4 | not now: the host is in a sync, menu or block, or the 3DS's side of one is still finishing |

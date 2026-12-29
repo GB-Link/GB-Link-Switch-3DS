@@ -28,6 +28,8 @@ export class TradingProtocol {
 
     static CLIENT_TYPE_JS_USB = 4;
     static CLIENT_TYPE_JS_EMU_WEB = 6;
+    // Added to the type when the game is a 3DS's and its data can be read before the exchange (VcTrading.js)
+    static CLIENT_TYPE_READS_AHEAD = 0x100;
 
     // TradingVersion 5.1.0 (little-endian 16-bit major/minor/build)
     versionData() {

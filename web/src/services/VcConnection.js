@@ -6,7 +6,7 @@
  */
 
 // The board takes a game's generation from its title (the cartridge header's): any Gen 1 or Gen 2 Virtual Console game links
-import { RAW_MODE, RAW_POLL } from './VcWire.js?v=111';
+import { PHASE, RAW_MODE, RAW_POLL } from './VcWire.js?v=145';
 
 const TITLES = { 1: 'POKEMON RED', 2: 'POKEMON_GLD' };
 
@@ -18,6 +18,7 @@ export class VcConnection {
         this.started = false;
         this.hosted = false;
         this.lastSent = 0xFE;
+        this.phase = PHASE.DOWN;
     }
 
     /**
@@ -55,8 +56,14 @@ export class VcConnection {
 
     /** One transfer: resolves with the byte the 3DS's end shifted back. */
     async exchange(byte) {
-        const { byte: reply } = await this.board.xfer(byte);
+        const { byte: reply, phase } = await this.board.xfer(byte);
+        this.phase = phase;
         return reply;
+    }
+
+    /** True once the board takes this end's transfers for the table's blocks: the 3DS's side of the sync before them is over. */
+    get atBlocks() {
+        return this.phase === PHASE.PASS;
     }
 
     /** Raw post-table transfer: returns the 3DS byte and whether the board queued ours. */
@@ -141,6 +148,18 @@ export class VcConnection {
         return this.board.peek(high, answer);
     }
 
+    /** True when the 3DS's next block can be read before this end exchanges its own (VcBoard.ahead). */
+    get readsAhead() {
+        return Boolean(this.board?.readsAhead);
+    }
+
+    /** The 3DS's units of its next block, from the `from`th on; with `hold` the block waits for this end. */
+    async ahead(from, hold) {
+        const { phase, units } = await this.board.ahead(from, hold);
+        this.phase = phase;
+        return units;
+    }
+
     async connect() {}
 
     async disconnect() {
@@ -156,4 +175,6 @@ export class VcConnection {
     async setTimingConfig() { return true; }
     async setLed() { return true; }
     async drain() {}
+    // The 3DS's game waits for this end's bytes: a slow network drops none of them
+    setLinkPaced() {}
 }

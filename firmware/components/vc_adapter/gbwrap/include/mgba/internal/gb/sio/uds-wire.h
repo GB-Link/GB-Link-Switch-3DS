@@ -169,6 +169,7 @@ struct UDSWire {
 	bool dataFirst; // the next byte is the first after the ignoring ended: the stale one, sent as fd
 	unsigned dataTarget; // the stream position of the player block's first data byte
 	bool preloadFill; // the reply loaded is a stand-in for the block's last byte, which the 3DS has not produced yet
+	bool blockHeld; // GB-Link merge: the master reads the 3DS's next block ahead and is not ready to exchange its own (udsWireAhead)
 
 	// PASS has its own receive buffer. The 3DS only produces its next unit once it has ours (its exchanges block), so every
 	// exchange of the cartridge sends a unit (up to UDS_WIRE_PENDING_MAX ahead of what has been read) and the 3DS's units are read
@@ -298,6 +299,12 @@ uint8_t udsWirePreload(struct UDSWire* wire);
 // for the sync or the block that takes it; any other is told and, with `answer`, answered with UDS_WIRE_PEEK_ANSWER so that the
 // 3DS's game goes on to its next exchange (as a cartridge's partner in its menu would let it).
 enum UDSWirePeek udsWirePeek(struct UDSWire* wire, uint8_t high, bool answer, uint8_t* unit);
+
+// GB-Link merge: the 3DS's units of the block that comes next, from the `from`th on, copied and left for the exchange that takes them.
+// The 3DS sends a whole block, but for its last units (UDS_WIRE_BURST_SLACK), before it needs one of ours, and waits for ours as long
+// as it takes: a master whose own block is not there yet (another game's, at its table) can have the 3DS's first. A PASS that is
+// read ahead goes on with no exchange, and with `hold` its next block does not open. Returns how many were copied; 0 outside a PASS.
+size_t udsWireAhead(struct UDSWire* wire, uint32_t nowMs, unsigned from, bool hold, uint8_t* units, size_t size);
 
 // The master clocked an exchange and `masterByte` arrived. Call udsWirePreload afterwards for the next one.
 void udsWireExchanged(struct UDSWire* wire, uint32_t nowMs, uint8_t masterByte);

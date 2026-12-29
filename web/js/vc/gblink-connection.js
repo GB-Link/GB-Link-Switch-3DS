@@ -2,7 +2,7 @@
 // give it (src/services): a byte out and the Game Boy's answer back on the data channel, commands on the command channel, and
 // with firmware 3.0 or newer the passive mode, in which the Game Boy drives the clock and plays Player 1 (GbLinkPassive).
 
-import { GbLinkPassive } from '../../src/services/GbLinkPassive.js?v=108';
+import { GbLinkPassive } from '../../src/services/GbLinkPassive.js?v=145';
 
 const COMMAND = { SET_MODE: 0x00, CANCEL: 0x01, VOLTAGE_3V3: 0x40, VOLTAGE_5V: 0x41 };
 const GB_LINK_MODE = 0x02;

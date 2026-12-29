@@ -7,10 +7,15 @@
  * In a sync each game sends its value until it sees the other's. The board shows the 3DS's value before this end sends its own
  * (VcGame.peek), so against another player the 3DS's choices and actions go out first and the other player's go into the 3DS's syncs
  * once they come, in the order a Game Boy's trade and battle go with any other device's, another 3DS included.
+ *
+ * At the table the 3DS's block is read from the board before the other player's goes in (VcGame.blockAhead), so both games get each
+ * other's real party at the first table, as in any synchronous exchange: `swapSection` gives the other player our section for theirs.
+ * A board without that look only works buffered, where a first pass does nothing but swap the parties.
  */
-import { VcGame } from './VcGame.js?v=108';
-import { PokemonNamesForGen } from './TextConversions.js?v=108';
-import { sleep } from './Timers.js?v=108';
+import { VcGame } from './VcGame.js?v=145';
+import { PokemonNamesForGen } from './TextConversions.js?v=145';
+import { sleep } from './Timers.js?v=145';
+import { TradingProtocol } from './TradingProtocol.js?v=145';
 
 const CANCEL = 0x0F;
 const ACCEPT = 0x02;
@@ -33,6 +38,8 @@ const BATTLE_END_LOOK_MS = 1500;
 const newGame = (link, stopped) => new VcGame((byte) => link.exchange(byte), {
     stopped,
     look: (high, answer) => link.peek(high, answer),
+    ahead: link.readsAhead ? (from, hold) => link.ahead(from, hold) : null,
+    atBlocks: () => link.atBlocks !== false,
 });
 
 /**
@@ -51,20 +58,31 @@ export async function enterVcCableClub(link, { stopped, pick }) {
 
 /**
  * The parts of a session that reach the 3DS: the room, the table and the blocks. `link`: the board, as VcConnection gives it:
- * exchange(byte) => Promise<reply>, one transfer; peek(high, answer) => Promise<{result, unit}>, a look at the 3DS's next unit.
- * `entered`: the game of enterVcCableClub, when the 3DS is already in the room.
+ * exchange(byte) => Promise<reply>, one transfer; peek(high, answer) => Promise<{result, unit}>, a look at the 3DS's next unit;
+ * readsAhead and ahead(from, hold) => Promise<units>, the 3DS's next block; atBlocks, false until the board is at the blocks.
+ * `game`: enterVcCableClub's, when the 3DS is already in the room. `roomOpen`: the board has joined the 3DS's room.
+ * `openRoom`: async (player1) => boolean, for a room that opens only once the 3DS's seat is known: the board's for Player 1 to
+ * join, or the 3DS's own. False ends the session.
+ * `prefersBuffered`: the mode the player set, true or false; null plays the other player's.
  */
-function useVcLink(session, link, gen, room, entered = null) {
+function useVcLink(session, link, gen, room, { game: entered = null, roomOpen = false, openRoom = null, prefersBuffered = null } = {}) {
     const rules = GEN[gen];
     const stopped = () => session.stopTrade;
     const game = entered ?? newGame(link, stopped);
     game.stopped = stopped;
     const high = room === ROOM.BATTLE ? rules.battle : rules.trade;
     const vc = { game, rules, high, inRoom: false, syncsDone: 0, leftMenu: false };
+    // The table's blocks: the random list, the party, the patch lists, and a Gen 2 trade's mail
+    const lastBlock = gen === 2 && room === ROOM.TRADE ? 3 : 2;
+    const synchronous = (self) => self.isLinkTrade && !self.isBuffered;
     session.vcGame = game;
     session.isVc = true;
-    // The 3DS's side only works buffered: the other player's page is told so
-    session.forcesBuffered = true;
+    // With the 3DS's blocks ahead either mode works: the player's (`prefersBuffered`), or with none the other player's. Without them
+    // only buffered does, and the other player's page is told so.
+    session.forcesBuffered = !link.readsAhead;
+    if (session.isLinkTrade) session.isBuffered = !link.readsAhead || prefersBuffered === true;
+    session.followsPeerMode = Boolean(link.readsAhead) && prefersBuffered === null;
+    if (link.readsAhead) session.clientType |= TradingProtocol.CLIENT_TYPE_READS_AHEAD;
     // The session's waits keep their time behind another tab, as the link's do (Timers.js)
     session.sleep = sleep;
 
@@ -76,10 +94,12 @@ function useVcLink(session, link, gen, room, entered = null) {
 
     session.enterRoom = async function () {
         if (entered) return inRoom(this);
+        if (openRoom && !(await openRoom(Boolean(this.isPlayer1)))) return false;
         const name = ROOM_NAME[room];
         // Korea got Gold and Silver only: a Korean game that trades as Gen 1 is one of them in the Time Capsule, which has no menu
         const capsule = gen === 1 && this.language === PokemonNamesForGen.KOREAN_LANGUAGE;
-        this.onStatus?.('Host a Cable Club room on the 3DS', 'active', capsule
+        if (roomOpen) this.onStatus?.(gen === 1 && !capsule ? `Pick the ${name} on the 3DS` : 'Linking with the 3DS…');
+        else this.onStatus?.('Host a Cable Club room on the 3DS', 'active', capsule
             ? 'Talk to the Time Capsule receptionist on the 3DS.'
             : `Talk to the Cable Club receptionist on the 3DS and pick the ${name}.`);
         try {
@@ -133,6 +153,8 @@ function useVcLink(session, link, gen, room, entered = null) {
             } else if (skip < 1) {
                 await game.syncNybble(high, 0);
             }
+            // What the first block needs of the other player or the server may take any time
+            await game.waitAtTable();
             return true;
         } catch (error) {
             if (error?.isStop) return false;
@@ -141,6 +163,46 @@ function useVcLink(session, link, gen, room, entered = null) {
     };
     session.sitToTable = sit;
     session.sitToTableWithTimeout = sit;
+
+    // What a block carries of a section: all but the positions this game leaves out (a Japanese game's)
+    const onDevice = (section, length, fillers) => {
+        const device = [];
+        for (let i = 0; i < length;) {
+            device.push(section[i] ?? VcGame.NO_BYTE);
+            i++;
+            if (fillers[i]) i += fillers[i][0];
+        }
+        return device;
+    };
+    const fromDevice = (device, length, fillers) => {
+        const out = [];
+        for (let at = 0; out.length < length; at++) {
+            const fill = fillers[out.length];
+            if (fill) for (let j = 0; j < fill[0] && out.length < length; j++) out.push(fill[1]);
+            if (out.length < length) out.push(device[at] ?? VcGame.NO_BYTE);
+        }
+        return new Uint8Array(out);
+    };
+
+    /**
+     * Our section `index` for the other player's, checked for the game: here over the trade server, with the messages of any
+     * synchronous exchange. The whole of our section is there already and stands in for the game that would clock it out.
+     */
+    session.swapSection ??= async function (index, own) {
+        const length = own.length;
+        const device = onDevice(own, length, this.SECTION_FILLERS?.[index] || {});
+        await this.synchSynchSection(index);
+        if (this.stopTrade) throw new Error('Trade stopped');
+        const idle = this.exchangeByte;
+        let at = 1;
+        this.exchangeByte = async function () { return device[at++] ?? this.NO_DATA; };
+        try {
+            const [, theirs] = await this.synchExchangeSection(index, length, device[0]);
+            return theirs;
+        } finally {
+            this.exchangeByte = idle;
+        }
+    };
 
     // A block as the game sends it: its preamble, then the section without the positions a Japanese game leaves out.
     // `raw` sends the source bytes as they stand (no checks); it is used for the VC-side ACE trigger party.
@@ -155,6 +217,20 @@ function useVcLink(session, link, gen, room, entered = null) {
             if (this.bufferedOtherData?.[index]) this.neutralizeNicknamePatches(this.bufferedOtherData[index]);
             if (dataToSend) dataToSend = this.neutralizeNicknamePatches(new Uint8Array(dataToSend));
         }
+        const starter = this.getSectionStarter(index);
+        const preamble = this.SPECIAL_SECTIONS_PREAMBLE_LEN[index] ?? this.SPECIAL_SECTIONS_PREAMBLE_LEN[this.SPECIAL_SECTIONS_PREAMBLE_LEN.length - 1];
+        const synced = !raw && synchronous(this) && !skipSync && (index > 0 || !this.useNewProtocol);
+        let swapped = null;
+        if (synced) {
+            // The random section goes both ways at once, and no trade uses it: the server's stands in for the 3DS's
+            const own = index === 0 ? dataToSend : fromDevice(
+                await game.blockAhead(starter, onDevice([], length, fillers).length, preamble), length, fillers);
+            swapped = await this.swapSection(index, own);
+            if (this.stopTrade) throw new Error('Trade stopped');
+            if (index === 1) this.peerPartyData = new Uint8Array(swapped);
+            else if (index === 2) this.peerPatchData = new Uint8Array(swapped);
+            else if (index === this.getMailSectionId()) this.peerMailData = new Uint8Array(swapped);
+        }
         const useBuffered = !raw && this.isBuffered && this.bufferedOtherData && this.bufferedOtherData[index];
         const source = useBuffered ? this.bufferedOtherData[index] : dataToSend;
         const checker = this.getSectionChecker(index, bufferedRead);
@@ -165,19 +241,15 @@ function useVcLink(session, link, gen, room, entered = null) {
             }
             sending = new Uint8Array(length);
             sending.set(source);
+        } else if (synced) {
+            sending = swapped;
+            this.fedSections[index] = new Uint8Array(sending);
         } else {
             sending = this.checkedSectionData(source || [], length, fillers, checker, index);
             this.fedSections[index] = new Uint8Array(sending);
         }
 
-        const device = [];
-        for (let i = 0; i < length;) {
-            device.push(sending[i] ?? this.NO_DATA);
-            i++;
-            if (fillers[i]) i += fillers[i][0];
-        }
-        const starter = this.getSectionStarter(index);
-        const preamble = this.SPECIAL_SECTIONS_PREAMBLE_LEN[index] ?? this.SPECIAL_SECTIONS_PREAMBLE_LEN[this.SPECIAL_SECTIONS_PREAMBLE_LEN.length - 1];
+        const device = onDevice(sending, length, fillers);
         const block = Uint8Array.from([...new Array(preamble).fill(starter), ...device]);
         const progress = (done) => {
             const received = Math.min(length, Math.max(0, done - preamble));
@@ -187,22 +259,17 @@ function useVcLink(session, link, gen, room, entered = null) {
         let received;
         try {
             const mail = gen === 2 && room === ROOM.TRADE && index === this.getMailSectionId();
-            received = mail ? await game.exchangeAll(block, progress) : await game.exchangeBytes(block, progress);
+            received = mail ? await game.exchangeAll(block, progress, preamble) : await game.exchangeBytes(block, progress);
+            if (!raw && synchronous(this) && index < lastBlock) game.hold();
         } catch (error) {
             if (error?.isStop) throw new Error('Trade stopped');
             throw error;
         }
         const fillersIn = starter === VcGame.PREAMBLE ? [VcGame.PREAMBLE] : [starter, VcGame.NO_DATA];
         const data = VcGame.afterPreamble(received, device.length, fillersIn);
-        const out = [];
-        for (let at = 0; out.length < length; at++) {
-            const fill = fillers[out.length];
-            if (fill) for (let j = 0; j < fill[0] && out.length < length; j++) out.push(fill[1]);
-            if (out.length < length) out.push(data[at] ?? this.NO_DATA);
-        }
         this.onProgress?.(index, length, length);
         if (raw) this.log(`3DS raw section ${index}: complete`);
-        return new Uint8Array(out);
+        return fromDevice(data, length, fillers);
     };
     session.readSection = function (index, dataToSend, skipSync = false) {
         return exchangeSection.call(this, index, dataToSend, skipSync, false);
@@ -218,12 +285,18 @@ function useVcLink(session, link, gen, room, entered = null) {
  * Puts a trade (GSCTrading, RBYTrading) on the 3DS. `link`: the board (useVcLink). `gen`: the generation the game trades as (1 or 2;
  * a Gen 2 game in the Time Capsule trades as Gen 1). `game`: enterVcCableClub's, when the 3DS is already in the Trade Center.
  */
-export function useVcForTrade(trading, link, gen, { game: entered = null } = {}) {
-    const vc = useVcLink(trading, link, gen, ROOM.TRADE, entered);
+export function useVcForTrade(trading, link, gen, options = {}) {
+    const vc = useVcLink(trading, link, gen, ROOM.TRADE, options);
     const { game, rules } = vc;
     const base = rules.trade;
     const STOP = base | CANCEL;
-    if (trading.isLinkTrade) trading.isBuffered = true;
+    if (trading.isLinkTrade && link.readsAhead) {
+        // Buffered, as the other player asked for: the 3DS waits at the table until their party is there, and needs no first pass
+        trading.getEarlyPeerData = function () {
+            this.onStatus?.('Waiting for the other player…');
+            return this.waitForMessage(this.MSG_FLL, Infinity);
+        };
+    }
 
     // The counter the menu's messages carry: a link trade and Gen 1's pool share one chain for all of them
     const counter = () => {
@@ -337,28 +410,30 @@ export function useVcForTrade(trading, link, gen, { game: entered = null } = {})
             return;
         }
         // A CANCEL always closes the menu, also when the other player picked a Pokémon in the same exchange (the game alone keeps the
-        // player who cancelled on CANCEL). The other game gets the cancel and shows its menu again. That player has left, so from
-        // then on a pick on the 3DS is answered with CANCEL here and goes nowhere, until CANCEL closes the menu too. Each choice
+        // player who cancelled on CANCEL). The other game gets the cancel and shows its menu again. Until that player chooses again
+        // (setPeerAway) a pick on the 3DS is answered with CANCEL here and goes nowhere, and CANCEL closes the menu too. Each choice
         // sent still meets one of the other player's.
         const closed = () => this.onStatus?.('Trade menu closed', 'active', 'Sit at the table again on the 3DS to trade.');
-        let otherLeft = false;
+        this.clearPeerAway();
+        const askForPick = () => this.onStatus?.('Pick a Pokémon on the 3DS');
         while (!this.stopTrade) {
-            if (otherLeft) this.onStatus?.('The other player left the trade menu', 'active', 'Select CANCEL on the 3DS, then sit at the table again.');
-            else this.onStatus?.('Pick a Pokémon on the 3DS');
+            if (this.peerAway) this.onStatus?.('The other player cancelled', 'active', 'Wait until they choose again, or select CANCEL on the 3DS.');
+            else askForPick();
             const ours = await game.peek(base);
             if (ours === VcGame.PREAMBLE) {
                 this.log('[ERROR] The 3DS left the trade menu.');
                 return;
             }
             this.log(`3DS selected 0x${ours.toString(16)}`);
-            if (otherLeft) {
+            if (this.peerAway) {
+                if (ours === STOP) this.clearPeerAway();
                 await game.syncNybble(base, CANCEL);
                 if (ours === STOP) {
                     this.log('Closing the trade menu.');
                     closed();
                     return;
                 }
-                this.log('The other player left the trade menu: the 3DS gets CANCEL back.');
+                this.log('The other player has not chosen again yet: the 3DS gets CANCEL back.');
                 continue;
             }
             sendChoice(ours);
@@ -380,8 +455,8 @@ export function useVcForTrade(trading, link, gen, { game: entered = null } = {})
                     closed();
                     return;
                 }
-                this.log('The other player cancelled and left the trade menu.');
-                otherLeft = true;
+                this.log('The other player cancelled.');
+                this.setPeerAway(askForPick);
                 continue;
             }
             await game.syncNybble(base, theirChoice & 0x0F);
@@ -440,17 +515,18 @@ export function useVcForTrade(trading, link, gen, { game: entered = null } = {})
 /**
  * Puts a battle (GSCBattling, RBYBattling) on the 3DS. `link`: the board (useVcLink). The UDS room owner fixes its seat: a 3DS
  * joining the board's room is Player 1 (`canBePlayer1`), while a 3DS hosting the room is Player 2. `game`: enterVcCableClub's,
- * when the 3DS is already in the Colosseum.
+ * when the 3DS is already in the Colosseum. `buffered`: the parties go buffered, also with a board that shows the 3DS's blocks ahead.
  */
-export function useVcForBattle(battling, link, gen, {
-    game: entered = null,
-    canBePlayer1 = false,
-} = {}) {
-    const vc = useVcLink(battling, link, gen, ROOM.BATTLE, entered);
+export function useVcForBattle(battling, link, gen, { canBePlayer1 = false, prefersPlayer1 = false, buffered = false, ...options } = {}) {
+    const vc = useVcLink(battling, link, gen, ROOM.BATTLE, options);
     const { game, high } = vc;
     battling._canBeMaster = Boolean(canBePlayer1);
+    battling._prefersMaster = Boolean(canBePlayer1 && prefersPlayer1);
     battling.canDropCommands = false;
-    battling.isBuffered = true;
+    if (buffered) {
+        battling.isBuffered = battling.forcesBuffered = true;
+        battling.followsPeerMode = false;
+    }
     battling.endBattle = async () => {};
 
     // Both games' last values could have been the table's first sync (GSCBattling.hasBattleEnded): a game back at the table goes on at
@@ -459,6 +535,20 @@ export function useVcForBattle(battling, link, gen, {
         const next = await game.look(high, BATTLE_END_LOOK_MS);
         return gen === 2 ? next === (high | 6) : next === VcGame.PREAMBLE;
     };
+
+    if (link.readsAhead) {
+        // Buffered, as the other player asked for: the 3DS waits at the table until their party is there. Not as Player 2 of two: Player 1
+        // sends its random list, which opens the 3DS's exchange, only once it has the 3DS's party.
+        const bufferedBattle = battling.bufferedBattle;
+        battling.bufferedBattle = async function () {
+            if (this.otherPokemon === null && !this.storedPeerFll && !(this.isP1P2BattleMode && !this.isPlayer1)) {
+                this.onStatus?.("Waiting for the other player's battle data…");
+                this.storedPeerFll = await this.forceReceiveTag(this.MSG_FLL, false, Infinity);
+                if (!this.storedPeerFll) throw new Error('Battle stopped');
+            }
+            return bufferedBattle.call(this);
+        };
+    }
 
     battling.doBattle = async function (close = false) {
         this.onExchangeDone?.();

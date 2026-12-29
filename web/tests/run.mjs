@@ -14,7 +14,12 @@ import { GbLinkSerial } from '../js/gblink.js';
 import { Bridge } from '../js/bridge.js';
 import { testGen1CartBattle } from './gen1-cart-battle.mjs';
 import { testGen1VcBattle } from './gen1-vc-battle.mjs';
+import { testGen1OnlineBattle } from './gen1-online-battle.mjs';
+import { testBufferedChoice } from './buffered-choice.mjs';
 import { testBattleRoles } from './battle-roles.mjs';
+import { testTradeCancel } from './trade-cancel.mjs';
+import { testTableWait } from './table-wait.mjs';
+import { testVcRooms } from './vc-rooms.mjs';
 import { testVcEmulatorLink, testVcBoardStateRace } from './vc-emulator-link.mjs';
 
 const hex = (bytes) => Buffer.from(bytes).toString('hex');
@@ -345,8 +350,13 @@ class BlankNativeBoard extends FakeBoard {
 }
 
 await testGen1CartBattle(check);
+await testBufferedChoice(check);
+await testTradeCancel(check);
+await testTableWait(check);
 await testBattleRoles(check);
+testVcRooms(check);
 await testGen1VcBattle(check);
+await testGen1OnlineBattle(check);
 await testVcEmulatorLink(check);
 await testVcBoardStateRace(check);
 

@@ -179,7 +179,7 @@ export class SaveRestoreServer extends WonderCardServer {
         if (!game.valid) return this.end('cant-accept', CLIENT_SCRIPTS.cantAccept, game);
         const scripts = SAVE_SCRIPTS[romId(game)];
         if (!scripts) return this.end('unsupported', CLIENT_SCRIPTS.cantAccept, game);
-        if (this.save.length !== SAVE_BYTES || !describeSave(this.save).sound) {
+        if (this.save?.length !== SAVE_BYTES || !describeSave(this.save).sound) {
             return this.finish(false, game, { reason: 'unsound' });
         }
         // The restore writes the save chip: its routines must be exactly where predicted.

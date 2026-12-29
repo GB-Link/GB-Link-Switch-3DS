@@ -572,6 +572,82 @@ static void test_wire_table_exchange(bool player1)
           "%s: the tail sent to the 3DS is the language trigger patch block", player1 ? "P1" : "P2");
 }
 
+/* The Trade Center's table: the wrapper configures the controller again on every pass, and the 3DS is to get the Game Boy's own party. */
+static void test_trade_center_party(bool player1)
+{
+    uint8_t normalized[TEST_PARTY_LENGTH], patched[TEST_PARTY_LENGTH], patches[TEST_PATCH_LENGTH], trigger[TEST_PARTY_LENGTH];
+    sample_party(normalized);
+    patch_party(normalized, patched, patches);
+    static struct sim_wire sim;
+    sim_init(&sim, UDS_WIRE_FAMILY_INTL, 0x00171010u);
+    udsWireSetMaster(&sim.wire, player1);
+    sim.wire.cable.firstUnit = player1 ? 0x00 : 0xEF;
+    sim_push(&sim, sim.wire.cable.firstUnit);
+    ++sim.now;
+    udsWirePoll(&sim.wire, sim.now);
+    (void)sim_exchange(&sim, 0x01, 1);
+    sim.wire.cartPress = true;
+    sim.wire.menuCart = 0xD4;
+    kHook.menuDone(NULL, &sim.wire);
+    gen1BattleConfigure(&sim.wire, true, 0x00171010u);
+    CHECK(g.stage == GEN1_BATTLE_OFF, "%s: the Trade Center leaves the controller off", player1 ? "P1" : "P2");
+    sim.wire.phase = UDS_WIRE_PASS;
+    sim.wire.syncDone = true;
+    const unsigned table_out = sim.out_at;
+    sim_push_n(&sim, GEN1_FD, 8);
+    for (unsigned i = 0; i < (player1 ? 10u : 9u); ++i) sim_push(&sim, (uint8_t)(0x20 + i));
+    sim_push_n(&sim, GEN1_FD, 6);
+    sim_push_bytes(&sim, patched, TEST_PARTY_LENGTH);
+    sim_push_n(&sim, GEN1_FD, 5);
+    sim_push_bytes(&sim, patches, TEST_PATCH_LENGTH);
+    const unsigned sizes[] = {17, 424, 200};
+    for (unsigned block = 0; block < 3; ++block) {
+        unsigned tries = 0;
+        while (sim_exchange(&sim, GEN1_FD, 2) != GEN1_FD && ++tries < 1000) gen1BattleConfigure(&sim.wire, true, 0x00171010u);
+        for (unsigned i = 0; i < sizes[block]; ++i) {
+            uint8_t physical;
+            if (block == 0) physical = i < 7 ? GEN1_FD : (uint8_t)(0x21 + i - 7);
+            else if (block == 1) physical = i < 6 ? GEN1_FD : patched[i - 6];
+            else physical = i < 3 ? GEN1_FD : patches[i - 3];
+            (void)sim_exchange(&sim, physical, 2);
+            gen1BattleConfigure(&sim.wire, true, 0x00171010u);
+        }
+    }
+    for (unsigned i = 0; i < TEST_PARTY_LENGTH; ++i) trigger[i] = trigger_party_byte((uint16_t)i);
+    CHECK(contains_bytes(sim.out + table_out, sim.out_at - table_out, patched, TEST_PARTY_LENGTH - 3),
+          "%s: the 3DS gets the Game Boy's party in the Trade Center", player1 ? "P1" : "P2");
+    CHECK(!contains_bytes(sim.out + table_out, sim.out_at - table_out, trigger, 64),
+          "%s: no battle party in the Trade Center", player1 ? "P1" : "P2");
+    CHECK(sim.wire.phase != UDS_WIRE_RAW, "%s: the Trade Center stays on the wire's own exchange", player1 ? "P1" : "P2");
+    sim.wire.menuCart = 0xD5;
+    kHook.menuDone(NULL, &sim.wire);
+    CHECK(g.stage == GEN1_BATTLE_WAITING, "%s: the Colosseum picked after a trade arms the controller", player1 ? "P1" : "P2");
+}
+
+/* The 3DS's player takes three minutes over a choice and its game sends nothing meanwhile: the choice still arrives. */
+static void test_slow_player(int generation, uint8_t high, bool player1)
+{
+    static struct sim_wire sim;
+    sim_init(&sim, UDS_WIRE_FAMILY_INTL, 0x00171010u);
+    udsWireSetHook(&sim.wire, NULL);
+    udsWireSetGeneration(&sim.wire, generation);
+    udsWireSetMaster(&sim.wire, player1);
+    sim.wire.cable.firstUnit = player1 ? 0x00 : 0xEF;
+    sim_push(&sim, sim.wire.cable.firstUnit);
+    ++sim.now;
+    udsWirePoll(&sim.wire, sim.now);
+    (void)sim_exchange(&sim, 0x01, 1);
+    for (unsigned frame = 0; frame < 180000u / 17u; ++frame) (void)sim_exchange(&sim, high | 2, 16);
+    CHECK(sim.wire.phase == UDS_WIRE_SYNC, "Gen %d %02X %s: the link waits for the 3DS's player (phase %d)", generation, high,
+          player1 ? "P1" : "P2", sim.wire.phase);
+    unsigned seen = 0;
+    for (unsigned frame = 0; frame < 120; ++frame) {
+        if (frame < 60) sim_push(&sim, high | 1);
+        if (sim_exchange(&sim, high | 2, 16) == (high | 1)) ++seen;
+    }
+    CHECK(seen, "Gen %d %02X %s: the late choice reaches the Game Boy", generation, high, player1 ? "P1" : "P2");
+}
+
 static void test_board_hosted_menu_echo(void)
 {
     struct sim_wire sim;
@@ -1085,6 +1161,13 @@ int main(void)
     test_capture_and_substitution("green_jp_11", UDS_WIRE_FAMILY_JP, normalized);
     test_wire_table_exchange(false);
     test_wire_table_exchange(true);
+    test_trade_center_party(false);
+    test_trade_center_party(true);
+    for (unsigned player = 0; player < 2; ++player) {
+        test_slow_player(1, 0x60, player);
+        test_slow_player(2, 0x70, player);
+        test_slow_player(2, 0x80, player);
+    }
     test_board_hosted_menu_echo();
     test_raw_boundary_truncation();
     test_loader_ready_after_long_intro();
