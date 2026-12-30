@@ -12,19 +12,19 @@ import {
     supportsGen1VcBattle,
     VC_ROM_CHECKSUM_ADDRESS,
     VC_ROM_CHECKSUM_LENGTH,
-} from '../src/services/Gen1VcBattle.js?v=145';
+} from '../src/services/Gen1VcBattle.js?v=148';
 import {
     GEN1_VC_BATTLE_PROFILES,
     gen1VcProfilesForTitle,
-} from '../src/services/Gen1VcBattlePayload.js?v=145';
+} from '../src/services/Gen1VcBattlePayload.js?v=148';
 import {
     GEN1_COLOSSEUM_PROFILES,
     GEN1_UNIVERSAL_LOADER,
-} from '../src/services/Gen1BattlePayload.js?v=145';
-import { RBYUtils } from '../src/services/RBYUtils.js?v=145';
-import { RBYBattling } from '../src/services/RBYBattling.js?v=145';
-import { useVcForBattle } from '../src/services/VcTrading.js?v=145';
-import { colosseumPartyForCartridge } from '../src/services/Gen1CartBattle.js?v=145';
+} from '../src/services/Gen1BattlePayload.js?v=148';
+import { RBYUtils } from '../src/services/RBYUtils.js?v=148';
+import { RBYBattling } from '../src/services/RBYBattling.js?v=148';
+import { useVcForBattle } from '../src/services/VcTrading.js?v=148';
+import { colosseumPartyForCartridge } from '../src/services/Gen1CartBattle.js?v=148';
 
 const FD = 0xFD;
 const NO_INPUT = 0xFE;

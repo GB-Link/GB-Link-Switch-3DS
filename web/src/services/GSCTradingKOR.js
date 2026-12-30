@@ -1,6 +1,6 @@
-import { GSCTrading } from './GSCTrading.js?v=145';
-import { GSCUtils } from './GSCUtils.js?v=145';
-import { GSCKORMailConverter } from './GSCKORMailConverter.js?v=145';
+import { GSCTrading } from './GSCTrading.js?v=148';
+import { GSCUtils } from './GSCUtils.js?v=148';
+import { GSCKORMailConverter } from './GSCKORMailConverter.js?v=148';
 
 /**
  * Korean Gold/Silver: the same party sections as the international games,

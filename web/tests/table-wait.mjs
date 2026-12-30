@@ -3,12 +3,12 @@
 // The 3DS's side of the table's sync outlasts this end's. Until it is over the board takes no transfer for the blocks and cannot hold
 // one, but it already shows the 3DS's FD. The 3DS's list, its party and ours have to come out in place however long the wait was.
 
-import { VcConnection } from '../src/services/VcConnection.js?v=145';
-import { GSCBattling } from '../src/services/GSCBattling.js?v=145';
-import { RBYBattling } from '../src/services/RBYBattling.js?v=145';
-import { VcGame } from '../src/services/VcGame.js?v=145';
-import { useVcForBattle } from '../src/services/VcTrading.js?v=145';
-import { PHASE } from '../src/services/VcWire.js?v=145';
+import { VcConnection } from '../src/services/VcConnection.js?v=148';
+import { GSCBattling } from '../src/services/GSCBattling.js?v=148';
+import { RBYBattling } from '../src/services/RBYBattling.js?v=148';
+import { VcGame } from '../src/services/VcGame.js?v=148';
+import { useVcForBattle } from '../src/services/VcTrading.js?v=148';
+import { PHASE } from '../src/services/VcWire.js?v=148';
 
 const FD = 0xFD;
 const FE = 0xFE;

@@ -5,7 +5,7 @@
  * with a 3DS has to draw from the same generator, call for call, or the two battles part at the first move that can miss. Gen 2
  * is not hooked on the 3DS and keeps its exchanged numbers.
  */
-import { identifyRom } from '../emulator/RomInfo.js?v=145';
+import { identifyRom } from '../emulator/RomInfo.js?v=148';
 
 // The end of BattleRandom in every Gen 1 version and language: cp 9 / ld a,[hl] / pop bc / pop hl / ret c. The 3DS hooks the ret c
 const BATTLE_RANDOM_END = [0xFE, 0x09, 0x7E, 0xC1, 0xE1, 0xD8];

@@ -2,9 +2,9 @@
  * GSCTradingDataUtils - Text, mail and party structures of the Gen 2
  * trading data.
  */
-import { GSCUtils, GSCUtilsMisc, pyIndex, pySlice } from './GSCUtils.js?v=145';
-import { GSCPokemonInfo } from './GSCPokemonInfo.js?v=145';
-import { PokemonNamesForGen, PokemonTextConversions } from './TextConversions.js?v=145';
+import { GSCUtils, GSCUtilsMisc, pyIndex, pySlice } from './GSCUtils.js?v=148';
+import { GSCPokemonInfo } from './GSCPokemonInfo.js?v=148';
+import { PokemonNamesForGen, PokemonTextConversions } from './TextConversions.js?v=148';
 
 /**
  * A text entry (name, mail message...) of the trading data.

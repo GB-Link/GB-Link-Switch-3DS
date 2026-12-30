@@ -6,7 +6,7 @@
     <title>GB-Link Switch LDN</title>
     <meta name="description" content="Trade and battle with Pokémon Red, Blue, Yellow, Gold, Silver and Crystal on a 3DS, and with FireRed and LeafGreen on the Nintendo Switch: from a real Game Boy Advance or a game played in this page, from the page itself, or online with Celio. This page also sends it Mystery Gift Wonder Cards.">
     <link rel="icon" href="favicon.ico">
-    <link rel="stylesheet" href="style.css?v=145">
+    <link rel="stylesheet" href="style.css?v=148">
 </head>
 <body>
     <header class="masthead">
@@ -865,11 +865,7 @@
                     <p class="hint" id="vc-online-hint"></p>
                     <div class="progress" id="vc-online-progress" hidden><div class="bar"></div></div>
                     <p class="fine" id="vc-online-progress-label" hidden></p>
-                    <div class="vc-turn" id="vc-online-mode" role="status" hidden>
-                        <p class="ask" id="vc-online-mode-text"></p>
-                        <div class="actions" id="vc-online-mode-actions"><button class="primary" id="vc-online-mode-switch">Switch</button><button id="vc-online-mode-keep">Keep mine</button></div>
-                        <p class="fine" id="vc-online-mode-note"></p>
-                    </div>
+                    <p class="fine" id="vc-online-mode" role="status" hidden></p>
                     <div class="vc-turn" id="vc-online-turn" hidden>
                         <p class="fine" id="vc-online-turn-text"></p>
                         <div class="actions"><button class="primary" id="vc-online-turn-now">Start turn now</button></div>
@@ -932,13 +928,19 @@
             </details>
         </div>
     </main>
+<dialog class="ask-dialog" id="vc-mode-ask" aria-labelledby="vc-mode-ask-title" aria-describedby="vc-mode-ask-text">
+    <h2 id="vc-mode-ask-title"></h2>
+    <p id="vc-mode-ask-text"></p>
+    <div class="actions"><button class="primary" id="vc-online-mode-switch">Yes, switch</button><button id="vc-online-mode-keep">No, keep mine</button></div>
+    <p class="fine" id="vc-mode-ask-note"></p>
+</dialog>
 
     <footer>
         <p>By <a href="https://github.com/starlarkus">Starlark</a>. Part of the <a href="https://gblink.io">GB-Link</a> project.</p>
         <p>Works in Chrome, Edge and other Chromium browsers on a computer. <a href="https://github.com/GB-Link/GB-Link-Switch-LDN">Source</a> · AGPL-3.0. Firmware is written with <a href="https://github.com/espressif/esptool-js">esptool-js</a> (Apache-2.0) and <a href="https://github.com/picoflash/picoflash">picoflash</a> (MIT). The emulator is <a href="https://mgba.io">mGBA</a> (<a href="emulator/LICENSE-mGBA.txt">MPL-2.0</a>). Not affiliated with Nintendo or The Pokémon Company.</p>
     </footer>
 
-    <script type="module" src="js/app.js?v=145"></script>
+    <script type="module" src="js/app.js?v=148"></script>
     <script src="js/launcher-return.js"></script>
 </body>
 </html>

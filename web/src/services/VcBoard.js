@@ -9,8 +9,8 @@
  * firmware tells the session's battle seed, 2.3.5 on), seed (VcBattleRandom's, null while the session has none), hosting (the board
  * owns the room)}, 'log' (text), 'stats', 'disconnected'.
  */
-import { KIND, VC, GB_START_FLAG, FrameDecoder, buildFrame } from './VcWire.js?v=145';
-import { setTimer, clearTimer } from './Timers.js?v=145';
+import { KIND, VC, GB_START_FLAG, FrameDecoder, buildFrame } from './VcWire.js?v=148';
+import { setTimer, clearTimer } from './Timers.js?v=148';
 
 // Native USB Serial/JTAG (C6, S3, C3), then dev-board USB-UART bridges (CP210x, CH34x, FTDI).
 export const ESP_FILTERS = [
@@ -432,6 +432,7 @@ export class VcBoard extends EventTarget {
         if (!this.started) return;
         this.started = false;
         try { await this._request(VC.GB_STOP, VC.STATUS, new Uint8Array(0), 1500); } catch (_) {}
+        this.state = null; // the room it was in is not the next link's
     }
 
     async _closePort() {

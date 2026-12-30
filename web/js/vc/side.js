@@ -3,13 +3,13 @@
 // src/services/VcBoard.js), and the Pokémon page's trade, battle and emulator code (copied under src/,
 // tools/sync-pokemon-web.sh) does the rest, with that page's servers or, for the Game Boy, a room in this page (room.js).
 
-import { SettingsManager } from '../../src/services/SettingsManager.js?v=145';
-import { setTimer, clearTimer } from '../../src/services/Timers.js?v=145';
-import { ROOM } from '../../src/services/VcWire.js?v=145';
+import { SettingsManager } from '../../src/services/SettingsManager.js?v=148';
+import { setTimer, clearTimer } from '../../src/services/Timers.js?v=148';
+import { ROOM } from '../../src/services/VcWire.js?v=148';
 import { GbLinkTradeConnection } from './gblink-connection.js';
 import { joinRoom } from './room.js';
-import { drawPlaySteps } from '../play-steps.js?v=145';
-import { RETAIL_BYTE, colosseumTitle, isKoreanTimeCapsule, languageFamily, roomFamily, roomKind } from './room-ids.js?v=145';
+import { drawPlaySteps } from '../play-steps.js?v=148';
+import { RETAIL_BYTE, colosseumTitle, isKoreanTimeCapsule, languageFamily, roomFamily, roomKind } from './room-ids.js?v=148';
 
 const GAMES = { 1: 'Red, Blue or Yellow', 2: 'Gold, Silver or Crystal' };
 const ROOMS = { link: 'Trade Center', trade: 'Trade Center', battle: 'Colosseum' };
@@ -32,18 +32,18 @@ const LANGUAGE_NAMES = { 1: 'Japanese', 2: 'English', 3: 'French', 4: 'Italian',
 const TONES = { success: 'good', error: 'bad', warning: 'warn', active: '' };
 
 export const loadTrade = () => Promise.all([
-    import('../../src/services/WebSocketClient.js?v=145'),
-    import('../../src/services/TradingProtocol.js?v=145'),
-    import('../../src/services/RBYTrading.js?v=145'),
-    import('../../src/services/GSCTrading.js?v=145'),
-    import('../../src/services/GSCTradingKOR.js?v=145'),
-    import('../../src/services/RBYBattling.js?v=145'),
-    import('../../src/services/GSCBattling.js?v=145'),
-    import('../../src/services/VcConnection.js?v=145'),
-    import('../../src/services/VcTrading.js?v=145'),
-    import('../../src/services/RBYCableClub.js?v=145'),
-    import('./cable-club.js?v=145'),
-    import('../../src/services/VcTable.js?v=145'),
+    import('../../src/services/WebSocketClient.js?v=148'),
+    import('../../src/services/TradingProtocol.js?v=148'),
+    import('../../src/services/RBYTrading.js?v=148'),
+    import('../../src/services/GSCTrading.js?v=148'),
+    import('../../src/services/GSCTradingKOR.js?v=148'),
+    import('../../src/services/RBYBattling.js?v=148'),
+    import('../../src/services/GSCBattling.js?v=148'),
+    import('../../src/services/VcConnection.js?v=148'),
+    import('../../src/services/VcTrading.js?v=148'),
+    import('../../src/services/RBYCableClub.js?v=148'),
+    import('./cable-club.js?v=148'),
+    import('../../src/services/VcTable.js?v=148'),
 ]).then(([ws, protocol, rbyTrade, gscTrade, gscTradeKor, rbyBattle, gscBattle, connection, vcTrading, rbyCableClub, cableClub, table]) => ({
     WebSocketClient: ws.WebSocketClient,
     TradingProtocol: protocol.TradingProtocol,
@@ -64,12 +64,12 @@ export const loadTrade = () => Promise.all([
 
 let emulatorModules = null;
 const loadEmulator = async () => (emulatorModules ??= await Promise.all([
-    import('../../src/emulator/GameBoyEmulator.js?v=145'),
-    import('../../src/emulator/EmulatorInput.js?v=145'),
-    import('../../src/emulator/GameStore.js?v=145'),
-    import('../../src/emulator/GameClock.js?v=145'),
-    import('../../src/emulator/RomInfo.js?v=145'),
-    import('../../src/services/VcEmulatorLink.js?v=145'),
+    import('../../src/emulator/GameBoyEmulator.js?v=148'),
+    import('../../src/emulator/EmulatorInput.js?v=148'),
+    import('../../src/emulator/GameStore.js?v=148'),
+    import('../../src/emulator/GameClock.js?v=148'),
+    import('../../src/emulator/RomInfo.js?v=148'),
+    import('../../src/services/VcEmulatorLink.js?v=148'),
 ]).then(([core, input, store, clock, info, link]) => ({
     GameBoyEmulator: core.GameBoyEmulator,
     EmulatorInput: input.EmulatorInput,
@@ -476,7 +476,7 @@ export function createVcSide(host) {
     // Red, Blue and Yellow on the 3DS take their battle's random numbers from the 3DS itself, which no other game can follow. The
     // battle code goes in at the table (Gen1VcBattle.js), so that the 3DS uses the list both games share.
     async function prepareGen1Battle(run, protocol, commId, log) {
-        const { Gen1VcBattle, supportsGen1VcBattle } = await import('../../src/services/Gen1VcBattle.js?v=145');
+        const { Gen1VcBattle, supportsGen1VcBattle } = await import('../../src/services/Gen1VcBattle.js?v=148');
         if (!supportsGen1VcBattle(commId)) throw new Error('This page has no battle code for the 3DS’s game.');
         const battle = new Gen1VcBattle({
             vcLink: run.connection,
@@ -607,7 +607,7 @@ export function createVcSide(host) {
                         if (!hostedByBoard && !adapter.passive) {
                             throw new Error('A 3DS-hosted Gen 1 battle needs the Game Boy as Player 1, with GB-Link firmware 3.0 or newer for passive link mode.');
                         }
-                        gen1VcModule = await import('../../src/services/Gen1VcBattle.js?v=145');
+                        gen1VcModule = await import('../../src/services/Gen1VcBattle.js?v=148');
                         vcBattleSupported = gen1VcModule.supportsGen1VcBattle(room.commId);
                         if (!vcBattleSupported) {
                             if (!adapter.passive) {
@@ -671,7 +671,7 @@ export function createVcSide(host) {
                         vcBattle.attach();
                         run.vcBattle = vcBattle;
                     } else {
-                        const { Gen1CartBattle } = await import('../../src/services/Gen1CartBattle.js?v=145');
+                        const { Gen1CartBattle } = await import('../../src/services/Gen1CartBattle.js?v=148');
                         const cartBattle = new Gen1CartBattle({
                             gbLink,
                             seed,
@@ -852,16 +852,21 @@ export function createVcSide(host) {
         renderRun(run.what);
     }
 
+    const modeName = (buffered) => (buffered ? 'buffered' : 'unbuffered');
+    const roundName = (run) => (run.kind === 'battle' ? 'battle' : 'trade');
+
     // The other player's mode is not this one's, and this player decides first. Without an answer the 3DS takes the other mode, in
     // time for the other player's page, which only waits half a minute: the countdown keeps its pace in a background tab.
     function askMode(run, buffered) {
         endMode(run);
+        run.modeNote = null;
         return new Promise((resolve) => {
             run.mode = { asked: true, buffered, left: MODE_ANSWER_S, resolve, timer: setTimer(() => {
                 if (!run.mode) return;
-                if (--run.mode.left <= 0) endMode(run);
+                if (--run.mode.left <= 0) endMode(run, true, false);
                 renderRun(run.what);
             }, 1000, { repeat: true }) };
+            host.log('3ds', `The other player wants ${buffered ? 'a' : 'an'} ${modeName(buffered)} ${roundName(run)}. Switch to it?`);
             renderRun(run.what);
         });
     }
@@ -873,11 +878,19 @@ export function createVcSide(host) {
         renderRun(run.what);
     }
 
-    function endMode(run, change = true) {
+    // `answered`: true by the player, false when the time for it ran out, null when the run went on or ended without the question
+    function endMode(run, change = true, answered = null) {
         const mode = run.mode;
         if (!mode) return;
         if (mode.timer) clearTimer(mode.timer);
         run.mode = null;
+        if (mode.asked && answered !== null) {
+            const what = roundName(run);
+            run.modeNote = !change ? `You kept ${modeName(!mode.buffered)}.`
+                : answered ? `This ${what} is ${modeName(mode.buffered)}, as the other player wanted.`
+                    : `This ${what} switched to ${modeName(mode.buffered)}, as the other player wanted: the question had no answer.`;
+            host.log('3ds', run.modeNote);
+        }
         mode.resolve?.(change);
         renderRun(run.what);
     }
@@ -1323,15 +1336,19 @@ export function createVcSide(host) {
 
     function renderMode(run) {
         const mode = run?.mode;
-        $('vc-online-mode').hidden = !mode;
-        if (!mode) return;
-        const theirs = mode.buffered ? 'buffered' : 'unbuffered';
-        const what = run.kind === 'battle' ? 'battle' : 'trade';
-        $('vc-online-mode-text').textContent = `The other player wants ${mode.buffered ? 'a' : 'an'} ${theirs} ${what}.`;
-        $('vc-online-mode-actions').hidden = !mode.asked;
-        $('vc-online-mode-note').textContent = mode.asked
-            ? `Switches to ${theirs} by itself in ${mode.left} s.`
-            : `Yours is set to ${mode.buffered ? 'unbuffered' : 'buffered'}. They are choosing whether to switch.`;
+        const ask = $('vc-mode-ask');
+        const theirs = mode && `${mode.buffered ? 'a' : 'an'} ${modeName(mode.buffered)} ${roundName(run)}`;
+        if (mode?.asked) {
+            $('vc-mode-ask-title').textContent = `Switch to ${modeName(mode.buffered)}?`;
+            $('vc-mode-ask-text').textContent = `The other player wants ${theirs}. Yours is set to ${modeName(!mode.buffered)}.`;
+            $('vc-mode-ask-note').textContent = `Switches by itself in ${mode.left} s.`;
+            if (!ask.open) ask.showModal();
+        } else if (ask.open) ask.close();
+        const line = mode && !mode.asked
+            ? `The other player wants ${theirs}. Yours is set to ${modeName(!mode.buffered)}. They are choosing whether to switch.`
+            : run?.modeNote;
+        $('vc-online-mode').hidden = !line;
+        $('vc-online-mode').textContent = line ?? '';
     }
 
     function renderOptions() {
@@ -1387,8 +1404,9 @@ export function createVcSide(host) {
             $(`vc-${what}-turn-now`).addEventListener('click', () => { for (const player of s.run?.players ?? []) player.skipTurnWait?.(); });
         }
 
-        $('vc-online-mode-switch').addEventListener('click', () => { if (s.run) endMode(s.run, true); });
-        $('vc-online-mode-keep').addEventListener('click', () => { if (s.run) endMode(s.run, false); });
+        $('vc-online-mode-switch').addEventListener('click', () => { if (s.run) endMode(s.run, true, true); });
+        $('vc-mode-ask').addEventListener('cancel', (event) => event.preventDefault());
+        $('vc-online-mode-keep').addEventListener('click', () => { if (s.run) endMode(s.run, false, true); });
 
         const number = (id, key, low, high) => $(id).addEventListener('change', (event) => {
             const value = Math.round(Number(event.target.value));

@@ -19,6 +19,9 @@ import { testBufferedChoice } from './buffered-choice.mjs';
 import { testBattleRoles } from './battle-roles.mjs';
 import { testTradeCancel } from './trade-cancel.mjs';
 import { testTableWait } from './table-wait.mjs';
+import { testSyncTail } from './sync-tail.mjs';
+import { testLaterTables } from './later-tables.mjs';
+import { testHeldBlock } from './held-block.mjs';
 import { testVcRooms } from './vc-rooms.mjs';
 import { testVcEmulatorLink, testVcBoardStateRace } from './vc-emulator-link.mjs';
 
@@ -352,7 +355,7 @@ class BlankNativeBoard extends FakeBoard {
 await testGen1CartBattle(check);
 await testBufferedChoice(check);
 await testTradeCancel(check);
-await testTableWait(check);
+await Promise.all([testTableWait(check), testSyncTail(check), testLaterTables(check), testHeldBlock(check)]);
 await testBattleRoles(check);
 testVcRooms(check);
 await testGen1VcBattle(check);

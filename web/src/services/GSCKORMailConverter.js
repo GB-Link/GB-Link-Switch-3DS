@@ -8,9 +8,9 @@
  * marker, their language and the bits Korean would mangle, so they come back
  * as they were.
  */
-import { GSCUtils, GSCUtilsMisc, pyIndex, pySlice, pyListEquals } from './GSCUtils.js?v=145';
-import { GSCTradingMailData } from './GSCTradingDataUtils.js?v=145';
-import { PokemonNamesForGen } from './TextConversions.js?v=145';
+import { GSCUtils, GSCUtilsMisc, pyIndex, pySlice, pyListEquals } from './GSCUtils.js?v=148';
+import { GSCTradingMailData } from './GSCTradingDataUtils.js?v=148';
+import { PokemonNamesForGen } from './TextConversions.js?v=148';
 
 function check(condition) {
     if (!condition) throw new Error('AssertionError');
