@@ -20,11 +20,11 @@
  * a page that clocks the 3DS can still put the 3DS in either battle seat.
  */
 
-import { GSCTrading } from './GSCTrading.js?v=148';
-import { TradingProtocol } from './TradingProtocol.js?v=148';
-import { GSCUtils } from './GSCUtils.js?v=148';
-import { GSCPokemonInfo } from './GSCPokemonInfo.js?v=148';
-import { GSCTradingData } from './GSCTradingDataUtils.js?v=148';
+import { GSCTrading } from './GSCTrading.js?v=149';
+import { TradingProtocol } from './TradingProtocol.js?v=149';
+import { GSCUtils } from './GSCUtils.js?v=149';
+import { GSCPokemonInfo } from './GSCPokemonInfo.js?v=149';
+import { GSCTradingData } from './GSCTradingDataUtils.js?v=149';
 
 export class GSCBattling extends GSCTrading {
     constructor(usb, ws, logger, tradeType = 'battle', isBuffered = false, doSanityChecks = true, options = {}) {
@@ -982,6 +982,21 @@ export class GSCBattling extends GSCTrading {
         return next;
     }
 
+    /**
+     * The game takes an action from any byte of the ten frames after the first, then sends 00 for ten more, and its next
+     * turn starts with the last byte it got. So nothing in the action range may go out before the 00s, which the resends
+     * can run out before, nor be the last byte of the turn.
+     */
+    async waitForTurnEnd(next) {
+        if (this.isDeviceMaster) return next;
+        const start = Date.now();
+        while (next !== this.NO_DATA && !this.stopTrade && Date.now() - start < 1000) {
+            next = await this.exchangeByte(this.NO_INPUT);
+            await this.sleep(5);
+        }
+        return this.timedWaitForNoInput(next);
+    }
+
     async getUserChoice() {
         return this.waitForBattleChoice(this.NO_INPUT, true);
     }
@@ -1170,9 +1185,7 @@ export class GSCBattling extends GSCTrading {
                 // Hand the opponent's action to the game
                 next = await this.exchangeByte(receivedChoice);
                 next = await this.waitForNoData(next, receivedChoice, this.RESENDS_LIMIT_TRADE);
-                if (next === this.NO_DATA && !this.isDeviceMaster) {
-                    next = await this.timedWaitForNoInput(next);
-                }
+                next = await this.waitForTurnEnd(next);
 
                 this.updateBattleInformation(sentChoice, receivedChoice);
 
@@ -1193,9 +1206,7 @@ export class GSCBattling extends GSCTrading {
                     // One-sided flee: the last exchange decides win/loss/draw
                     next = await this.exchangeByte(receivedChoice);
                     next = await this.waitForNoData(next, receivedChoice, this.RESENDS_LIMIT_TRADE);
-                    if (next === this.NO_DATA && !this.isDeviceMaster) {
-                        next = await this.waitForNoInput(next);
-                    }
+                    next = await this.waitForTurnEnd(next);
                     battleCompleted = true;
                     this.exitOrNew = true;
                     this.log("Battle closed.");

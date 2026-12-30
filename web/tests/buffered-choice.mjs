@@ -1,11 +1,11 @@
 // Tests for how a 3DS and another player online settle on buffered or synchronous; no hardware: node web/tests/run.mjs
 
 import { joinRoom } from '../js/vc/room.js';
-import { WebSocketClient } from '../src/services/WebSocketClient.js?v=148';
-import { GSCTrading } from '../src/services/GSCTrading.js?v=148';
-import { GSCBattling } from '../src/services/GSCBattling.js?v=148';
-import { RBYTrading } from '../src/services/RBYTrading.js?v=148';
-import { useVcForTrade, useVcForBattle } from '../src/services/VcTrading.js?v=148';
+import { WebSocketClient } from '../src/services/WebSocketClient.js?v=149';
+import { GSCTrading } from '../src/services/GSCTrading.js?v=149';
+import { GSCBattling } from '../src/services/GSCBattling.js?v=149';
+import { RBYTrading } from '../src/services/RBYTrading.js?v=149';
+import { useVcForTrade, useVcForBattle } from '../src/services/VcTrading.js?v=149';
 
 const KINDS = [['a Gen 1 trade', RBYTrading, 1, 'link'], ['a Gen 2 trade', GSCTrading, 2, 'link'], ['a Gen 2 battle', GSCBattling, 2, 'battle']];
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

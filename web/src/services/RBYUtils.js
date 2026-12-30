@@ -3,9 +3,9 @@
  * Extends GSCUtils with RBY-specific constants and methods.
  */
 
-import { GSCUtils } from './GSCUtils.js?v=148';
-import { RBYPokemonInfo } from './RBYTradingDataUtils.js?v=148';
-import { RBYChecks } from './RBYChecks.js?v=148';
+import { GSCUtils } from './GSCUtils.js?v=149';
+import { RBYPokemonInfo } from './RBYTradingDataUtils.js?v=149';
+import { RBYChecks } from './RBYChecks.js?v=149';
 
 export class RBYUtils extends GSCUtils {
     // ==================== RBY-SPECIFIC STRUCTURE CONSTANTS ====================

@@ -22,6 +22,7 @@ import { testTableWait } from './table-wait.mjs';
 import { testSyncTail } from './sync-tail.mjs';
 import { testLaterTables } from './later-tables.mjs';
 import { testHeldBlock } from './held-block.mjs';
+import { testBattleTurns } from './battle-turns.mjs';
 import { testVcRooms } from './vc-rooms.mjs';
 import { testVcEmulatorLink, testVcBoardStateRace } from './vc-emulator-link.mjs';
 
@@ -356,6 +357,7 @@ await testGen1CartBattle(check);
 await testBufferedChoice(check);
 await testTradeCancel(check);
 await Promise.all([testTableWait(check), testSyncTail(check), testLaterTables(check), testHeldBlock(check)]);
+await testBattleTurns(check);
 await testBattleRoles(check);
 testVcRooms(check);
 await testGen1VcBattle(check);

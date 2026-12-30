@@ -3,9 +3,9 @@
 // Its game takes the last byte it received again when a byte of a block takes longer than 0.68 s. That must not be a block's FD, and a
 // mail block, which stores every byte, must not wait that long.
 
-import { VcConnection } from '../src/services/VcConnection.js?v=148';
-import { VcGame } from '../src/services/VcGame.js?v=148';
-import { PHASE } from '../src/services/VcWire.js?v=148';
+import { VcConnection } from '../src/services/VcConnection.js?v=149';
+import { VcGame } from '../src/services/VcGame.js?v=149';
+import { PHASE } from '../src/services/VcWire.js?v=149';
 
 const FD = 0xFD;
 const FE = 0xFE;

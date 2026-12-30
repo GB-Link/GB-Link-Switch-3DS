@@ -5,9 +5,9 @@
  * cable. The game is Player 1 and the hosting 3DS's game Player 2, as on a cable. A Gen 1 battle's random numbers are the 3DS's
  * own all the same (VcBattleRandom), and the game draws them as the 3DS does.
  */
-import { LINK_LATER } from '../emulator/GameBoyEmulator.js?v=148';
-import { VcBattleRandom, battleRandomHook } from './VcBattleRandom.js?v=148';
-import { ROOM } from './VcWire.js?v=148';
+import { LINK_LATER } from '../emulator/GameBoyEmulator.js?v=149';
+import { VcBattleRandom, battleRandomHook } from './VcBattleRandom.js?v=149';
+import { ROOM } from './VcWire.js?v=149';
 
 // What the game reads when the board is gone: nobody shifted
 const UNHEARD = 0xff;

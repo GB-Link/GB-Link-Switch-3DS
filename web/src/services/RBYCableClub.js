@@ -8,7 +8,7 @@
  * not pressed takes the other game's pressed byte as its own; when both pressed, the game that drives the clock keeps its own.
  */
 
-import { sleep } from './Timers.js?v=148';
+import { sleep } from './Timers.js?v=149';
 
 const NO_INPUT = 0xFE;
 const NO_DATA = 0x00;

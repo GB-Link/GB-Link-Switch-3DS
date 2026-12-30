@@ -4,8 +4,8 @@
 // this end's sync, and must not pass for the game's next one: a trade's pick for its answer, a battle's move for the next move. The
 // next value has to come through whatever it is, also when it is the same.
 
-import { VcBoard } from '../src/services/VcBoard.js?v=148';
-import { VcGame } from '../src/services/VcGame.js?v=148';
+import { VcBoard } from '../src/services/VcBoard.js?v=149';
+import { VcGame } from '../src/services/VcGame.js?v=149';
 
 const FRAME_MS = 1000 * 70224 / 4194304;
 const FE = 0xFE;

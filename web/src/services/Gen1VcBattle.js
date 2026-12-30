@@ -20,11 +20,11 @@
  * server's ordinary battle messages.
  */
 
-import { GEN1_COLOSSEUM_PROFILES, GEN1_UNIVERSAL_LOADER } from './Gen1BattlePayload.js?v=148';
-import { GEN1_VC_BATTLE_PROFILES, gen1VcProfilesForTitle } from './Gen1VcBattlePayload.js?v=148';
-import { wirePartyForCartridge } from './Gen1CartBattle.js?v=148';
-import { RBYUtils } from './RBYUtils.js?v=148';
-import { sleep } from './Timers.js?v=148';
+import { GEN1_COLOSSEUM_PROFILES, GEN1_UNIVERSAL_LOADER } from './Gen1BattlePayload.js?v=149';
+import { GEN1_VC_BATTLE_PROFILES, gen1VcProfilesForTitle } from './Gen1VcBattlePayload.js?v=149';
+import { wirePartyForCartridge } from './Gen1CartBattle.js?v=149';
+import { RBYUtils } from './RBYUtils.js?v=149';
+import { sleep } from './Timers.js?v=149';
 
 const FD = 0xfd;
 const NO_INPUT = 0xfe;

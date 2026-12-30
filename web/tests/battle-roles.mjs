@@ -1,13 +1,13 @@
 // UDS room ownership fixes the battle seats; no hardware:
 // node web/tests/battle-roles.mjs (also run by web/tests/run.mjs)
 
-import { GSCBattling } from '../src/services/GSCBattling.js?v=148';
-import { RBYBattling } from '../src/services/RBYBattling.js?v=148';
-import { useVcForBattle } from '../src/services/VcTrading.js?v=148';
-import { VcConnection } from '../src/services/VcConnection.js?v=148';
-import { VcBoard } from '../src/services/VcBoard.js?v=148';
-import { GB_START_FLAG, VC, ROOM, SESSION, PHASE } from '../src/services/VcWire.js?v=148';
-import { enterRbyCableClub } from '../src/services/RBYCableClub.js?v=148';
+import { GSCBattling } from '../src/services/GSCBattling.js?v=149';
+import { RBYBattling } from '../src/services/RBYBattling.js?v=149';
+import { useVcForBattle } from '../src/services/VcTrading.js?v=149';
+import { VcConnection } from '../src/services/VcConnection.js?v=149';
+import { VcBoard } from '../src/services/VcBoard.js?v=149';
+import { GB_START_FLAG, VC, ROOM, SESSION, PHASE } from '../src/services/VcWire.js?v=149';
+import { enterRbyCableClub } from '../src/services/RBYCableClub.js?v=149';
 
 const emptyWs = () => ({
     recvDict: {},

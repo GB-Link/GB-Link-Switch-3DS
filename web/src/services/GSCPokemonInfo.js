@@ -2,9 +2,9 @@
  * GSCPokemonInfo - One Pokémon of the Gen 2 trading data: the 0x30-byte
  * struct plus its OT name, nickname and (when holding mail) mail data.
  */
-import { GSCUtils, GSCUtilsMisc, pyIndex, pySlice } from './GSCUtils.js?v=148';
-import { GSCTradingText, GSCTradingMailData } from './GSCTradingDataUtils.js?v=148';
-import { PokemonNamesForGen } from './TextConversions.js?v=148';
+import { GSCUtils, GSCUtilsMisc, pyIndex, pySlice } from './GSCUtils.js?v=149';
+import { GSCTradingText, GSCTradingMailData } from './GSCTradingDataUtils.js?v=149';
+import { PokemonNamesForGen } from './TextConversions.js?v=149';
 
 export class GSCPokemonInfo {
     static POKEMON_DATA_LEN = 0x30;

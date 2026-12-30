@@ -9,9 +9,9 @@
  * - No eggs, no mail
  */
 
-import { GSCTrading } from './GSCTrading.js?v=148';
-import { RBYUtils } from './RBYUtils.js?v=148';
-import { RBYTradingData, RBYChecks } from './RBYTradingDataUtils.js?v=148';
+import { GSCTrading } from './GSCTrading.js?v=149';
+import { RBYUtils } from './RBYUtils.js?v=149';
+import { RBYTradingData, RBYChecks } from './RBYTradingDataUtils.js?v=149';
 
 export class RBYTrading extends GSCTrading {
     constructor(usb, ws, logger, tradeType = 'pool', isBuffered = false, doSanityChecks = true, options = {}) {
