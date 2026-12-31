@@ -24,10 +24,10 @@ import { parse as parsePk3 } from './trade/pk3.js';
 import { spriteUrl, spriteFallbackUrl } from './trade/sprites.js';
 import { CancelledError, TradeSession } from './trade/session.js';
 import { POOL_SERVER, PoolClient } from './trade/pool.js';
-import { VcBoard } from '../src/services/VcBoard.js?v=149';
-import { fetch3dsKey, find3dsKey, keyFilesFromDrop } from '../src/services/VcKeyFile.js?v=149';
-import { createVcSide } from './vc/side.js?v=149';
-import { drawPlaySteps } from './play-steps.js?v=149';
+import { VcBoard } from '../src/services/VcBoard.js?v=152';
+import { fetch3dsKey, find3dsKey, keyFilesFromDrop } from '../src/services/VcKeyFile.js?v=152';
+import { createVcSide } from './vc/side.js?v=152';
+import { drawPlaySteps } from './play-steps.js?v=152';
 
 const $ = (id) => document.getElementById(id);
 

@@ -8,10 +8,10 @@
  * ghost party gets healed, and the battle-end probe waits for 0xFD.
  */
 
-import { GSCBattling } from './GSCBattling.js?v=149';
-import { GSCTrading } from './GSCTrading.js?v=149';
-import { RBYUtils } from './RBYUtils.js?v=149';
-import { RBYTradingData, RBYChecks } from './RBYTradingDataUtils.js?v=149';
+import { GSCBattling } from './GSCBattling.js?v=152';
+import { GSCTrading } from './GSCTrading.js?v=152';
+import { RBYUtils } from './RBYUtils.js?v=152';
+import { RBYTradingData, RBYChecks } from './RBYTradingDataUtils.js?v=152';
 
 export class RBYBattling extends GSCBattling {
     constructor(usb, ws, logger, tradeType = 'battle', isBuffered = false, doSanityChecks = true, options = {}) {

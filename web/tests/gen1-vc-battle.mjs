@@ -12,19 +12,19 @@ import {
     supportsGen1VcBattle,
     VC_ROM_CHECKSUM_ADDRESS,
     VC_ROM_CHECKSUM_LENGTH,
-} from '../src/services/Gen1VcBattle.js?v=149';
+} from '../src/services/Gen1VcBattle.js?v=152';
 import {
     GEN1_VC_BATTLE_PROFILES,
     gen1VcProfilesForTitle,
-} from '../src/services/Gen1VcBattlePayload.js?v=149';
+} from '../src/services/Gen1VcBattlePayload.js?v=152';
 import {
     GEN1_COLOSSEUM_PROFILES,
     GEN1_UNIVERSAL_LOADER,
-} from '../src/services/Gen1BattlePayload.js?v=149';
-import { RBYUtils } from '../src/services/RBYUtils.js?v=149';
-import { RBYBattling } from '../src/services/RBYBattling.js?v=149';
-import { useVcForBattle } from '../src/services/VcTrading.js?v=149';
-import { colosseumPartyForCartridge } from '../src/services/Gen1CartBattle.js?v=149';
+} from '../src/services/Gen1BattlePayload.js?v=152';
+import { RBYUtils } from '../src/services/RBYUtils.js?v=152';
+import { RBYBattling } from '../src/services/RBYBattling.js?v=152';
+import { useVcForBattle } from '../src/services/VcTrading.js?v=152';
+import { colosseumPartyForCartridge } from '../src/services/Gen1CartBattle.js?v=152';
 
 const FD = 0xFD;
 const NO_INPUT = 0xFE;
@@ -81,6 +81,9 @@ export class FakeVcLink {
         this.pollCalls = 0;
         this.drainCalls = 0;
         this.pollStep = 0;
+        this.damaged = []; // the writes, by address and length, whose last byte is lost: once for each entry
+        this.probesLost = 0; // reads of the ROM checksum that bring nothing
+        this.onQuery = null;
     }
 
     async armRaw() { this.armed++; }
@@ -162,6 +165,8 @@ export class FakeVcLink {
 
     async rawOutstanding() {
         this.outstandingCalls++;
+        const held = this.onQuery?.();
+        if (held) return held;
         if (!this.loaderReady && this.loaderOutstanding && ++this.loaderOutstandingCalls >= 2) {
             this.loaderOutstanding = 0;
             this.loaderOutstandingCalls = 0;
@@ -195,6 +200,12 @@ export class FakeVcLink {
                 this.phaseParsed = true;
                 let sum = 0;
                 for (let i = 0; i < length; i++) sum = (sum + bytes[dataAt + i]) & 0xFFFF;
+                const address = bytes[at + 2] | (bytes[at + 3] << 8);
+                const hit = this.damaged.findIndex((each) => each.address === address && each.length === length);
+                if (hit >= 0) {
+                    this.damaged.splice(hit, 1);
+                    sum = (sum + 0x22) & 0xFFFF;
+                }
                 this.pendingReplies = [NO_INPUT, NO_INPUT, 0, sum & 0xFF, sum >> 8, 0, NO_INPUT];
                 return;
             }
@@ -202,6 +213,11 @@ export class FakeVcLink {
                 const address = bytes[at + 2] | (bytes[at + 3] << 8);
                 const length = bytes[at + 4] | (bytes[at + 5] << 8);
                 this.phaseParsed = true;
+                if (address === VC_ROM_CHECKSUM_ADDRESS && this.probesLost > 0) {
+                    this.probesLost--;
+                    this.pendingReplies = [NO_INPUT, NO_INPUT];
+                    return;
+                }
                 const data = address === VC_ROM_CHECKSUM_ADDRESS
                     ? [this.romChecksum >> 8, this.romChecksum & 0xFF]
                     : new Array(length).fill(0xF0);
@@ -618,6 +634,8 @@ export async function testGen1VcBattle(check) {
         'the Japanese raw VC section sends six preamble bytes plus the compact 353-byte trigger party');
     }
 
+    await testDamagedBlocks(check, yellow, gbDecoded, gbRandom);
+
     // A Japanese VC title compacts the enemy party in the launch buffer and
     // uses the same raw stream shape.
     const green = gen1VcProfilesForTitle(0x00170D10)
@@ -629,6 +647,70 @@ export async function testGen1VcBattle(check) {
         || containsSequence(jpStream, Uint8Array.of(FD, 1, 0x12, 0xD8, (355 & 0xFF), (355 >> 8))) > 0,
     'the Japanese VC envelope writes the compact 355-byte enemy party');
 }
+
+/** A pause of the wireless link damages the block it falls into: the block goes again, a written page with its bank. */
+async function testDamagedBlocks(check, profile, party, random) {
+    const page = profile.overlayBanks[2];
+    const short = { ...profile, overlayBanks: [profile.overlayBanks[0], page] };
+    const install = async (link) => {
+        const log = [];
+        const battle = new Gen1VcBattle({
+            vcLink: link, vcProtocol: { vcGame: { shift: null }, language: 2 }, commId: 0x00171010, log: (line) => log.push(line),
+        });
+        await battle.arm();
+        const error = await (async () => {
+            await battle._beginVcPayload();
+            battle.profile = short;
+            await battle._finishVcPayload(party, random, 1);
+        })().then(() => null, (caught) => caught);
+        return { error, again: log.filter((line) => line.includes('sending it again')) };
+    };
+    const count = (bytes, needle) => {
+        let found = 0;
+        for (let at = 0; at + needle.length <= bytes.length; at++) if (needle.every((byte, i) => bytes[at + i] === byte)) found++;
+        return found;
+    };
+    const link = new FakeVcLink(profile.romChecksum);
+    link.probesLost = 1;
+    link.damaged = [
+        { address: profile.setupAddress, length: profile.setupP1.length },
+        { address: page.address + 512, length: page.length - 512 },
+        { address: page.address + 512, length: page.length - 512 },
+    ];
+    const broken = new FakeVcLink(profile.romChecksum);
+    broken.damaged = Array.from({ length: 9 }, () => ({ address: page.address, length: 512 }));
+    const [{ error, again }, failed] = await Promise.all([install(link), install(broken)]);
+    check(error === null && again.length === 3, 'damaged blocks of the VC payload are sent again until they arrive whole');
+    const write = (address, length) => [FD, 1, address & 0xFF, address >> 8, length & 0xFF, length >> 8];
+    check(count(link.bytes, write(page.address, 512)) === 1 && count(link.bytes, write(page.address + 512, page.length - 512)) === 3,
+        'only the damaged block of a page goes again');
+    check(count(link.bytes, [FD, 0, 0x0A, page.bank, 0, 0]) === 3, 'a block goes again with its memory bank selected');
+    check(count(link.bytes, [FD, 2, 0x4E, 0x01, 2, 0]) === 2, 'the ROM checksum is read again when no reply came');
+
+    check(/did not acknowledge page-1 /.test(failed.error?.message ?? '') && failed.again.length === 4 && broken.stopped === 1,
+        'a block that never arrives whole ends the setup');
+
+    // The launched game answers the last byte with its first action: its player may think for minutes
+    const slow = new FakeVcLink(profile.romChecksum), now = Date.now;
+    const launch = [FD, 3, profile.launchAddress & 0xFF, profile.launchAddress >> 8, 0, 0];
+    let queries = 0, skipped = 0;
+    slow.onQuery = () => {
+        const tail = slow.bytes.slice(-launch.length);
+        if (!containsPart(slow.bytes, profile.launch) || !launch.every((byte, i) => tail[i] === byte) || queries > 5) return 0;
+        queries++;
+        skipped += 60000;
+        return 1;
+    };
+    Date.now = () => now() + skipped;
+    try {
+        const { error: late } = await install(slow);
+        check(late === null && queries > 5 && slow.stopped === 1, 'the first action of a battle may take its player minutes');
+    } finally {
+        Date.now = now;
+    }
+}
+
+const containsPart = (bytes, part) => containsSequence(bytes, part.subarray(0, 32)) >= 0;
 
 function profileBank(profile, bank) {
     const part = profile.overlayBanks.find((each) => each.bank === bank);

@@ -3,9 +3,9 @@
 // Some clients keep a player who cancelled at the trade menu, others close it and let them sit at the table again. Either way the next
 // Pokémon that player picks has to meet the 3DS's next one.
 
-import { GSCTrading } from '../src/services/GSCTrading.js?v=149';
-import { RBYTrading } from '../src/services/RBYTrading.js?v=149';
-import { useVcForTrade } from '../src/services/VcTrading.js?v=149';
+import { GSCTrading } from '../src/services/GSCTrading.js?v=152';
+import { RBYTrading } from '../src/services/RBYTrading.js?v=152';
+import { useVcForTrade } from '../src/services/VcTrading.js?v=152';
 
 const CANCEL = 0x0F;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

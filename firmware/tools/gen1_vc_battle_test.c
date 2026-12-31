@@ -728,6 +728,43 @@ static void test_board_hosted_menu_echo(void)
           sim.wire.cable.syncRecvN);
 }
 
+/* The next table's blocks are placed by the units sent and received: a payload's units and the answers to them, the ones that come
+ * late included, leave the two counts as far apart as they were. */
+static void test_raw_units_are_counted(void)
+{
+    enum { PAYLOAD_UNITS = 11000, LATE_ANSWERS = 64 };
+    static struct sim_wire sim;
+    sim_init(&sim, UDS_WIRE_FAMILY_INTL, 0x00171010u);
+    udsWireSetHook(&sim.wire, NULL);
+    udsWireSetMaster(&sim.wire, true);
+    sim.wire.cable.firstUnit = 0x00;
+    sim_push(&sim, 0x00);
+    ++sim.now;
+    udsWirePoll(&sim.wire, sim.now);
+    CHECK(sim_exchange(&sim, 0x01, 1) == 0x02, "raw units: the link is up");
+    udsWireSetRawAfterBlocks(&sim.wire, true);
+    sim.wire.phase = UDS_WIRE_RAW;
+    const long lead = (long)sim.wire.sentUnits - (long)sim.wire.recvUnits;
+    const unsigned first = sim.wire.sentUnits;
+    for (unsigned i = 0; i < PAYLOAD_UNITS; ++i) {
+        udsWireExchanged(&sim.wire, ++sim.now, 0x55);
+        if (i >= LATE_ANSWERS) sim_push(&sim, GEN1_NO_DATA);
+        if (i == PAYLOAD_UNITS / 2) udsWireRawClear(&sim.wire);
+        udsWirePoll(&sim.wire, sim.now);
+    }
+    CHECK(sim.wire.sentUnits - first == PAYLOAD_UNITS, "raw units: the payload goes out (%u units)", sim.wire.sentUnits - first);
+    udsWireSetRawAfterBlocks(&sim.wire, false);
+    sim_push_n(&sim, GEN1_NO_DATA, LATE_ANSWERS);
+    uint8_t unit = 0;
+    enum UDSWirePeek peeked = udsWirePeek(&sim.wire, 0x60, true, &unit);
+    sim_push(&sim, 0x61);
+    for (unsigned i = 0; i < 4 && peeked != UDS_WIRE_PEEK_LEFT; ++i) peeked = udsWirePeek(&sim.wire, 0x60, true, &unit);
+    CHECK(peeked == UDS_WIRE_PEEK_LEFT && unit == 0x61, "raw units: the battle's first action comes after them (%d, %02X)", peeked, unit);
+    /* The late answers were each answered in turn, and the action waits on the port */
+    const long after = (long)sim.wire.sentUnits - (long)sim.wire.recvUnits;
+    CHECK(after == lead + LATE_ANSWERS, "raw units: the counts moved apart by %ld, not by the %d answers sent", after - lead, LATE_ANSWERS);
+}
+
 static void test_raw_boundary_truncation(void)
 {
     const Gen1VcProfile *profile = find_profile("red_en", NULL);
@@ -970,6 +1007,7 @@ static void test_stalled_read_times_out(void)
     sim.wire.phase = UDS_WIRE_RAW;
     g.stage = GEN1_BATTLE_RAW;
     g.step = STEP_READY_READ;
+    g.attempt = 1;
     g.profile = profile;
     g.reply_length = 0;
     begin_command(&sim.wire);
@@ -981,12 +1019,153 @@ static void test_stalled_read_times_out(void)
     }
     CHECK(g.phase_settled && g.stage != GEN1_BATTLE_FAILED,
           "the setup read phase settles after all of its units return");
-    sim.now += GEN1_SETTLE_MS;
-    udsWirePoll(&sim.wire, sim.now);
-    sim.now += GEN1_PHASE_WAIT_MS;
-    udsWirePoll(&sim.wire, sim.now);
-    CHECK(g.stage == GEN1_BATTLE_FAILED,
-          "a setup read that never produces a value times out");
+    unsigned reads = 1;
+    enum payload_step step = g.step;
+    for (unsigned pass = 0; pass < 10000 && g.stage != GEN1_BATTLE_FAILED; ++pass) {
+        const unsigned before = sim.out_at;
+        udsWirePoll(&sim.wire, ++sim.now);
+        sim_push_n(&sim, GEN1_NO_DATA, sim.out_at - before);
+        if (g.step == STEP_READY_READ && step != STEP_READY_READ) ++reads;
+        step = g.step;
+    }
+    CHECK(g.stage == GEN1_BATTLE_FAILED && reads == GEN1_LOADER_ATTEMPTS,
+          "a setup read that never produces a value ends the load after %u tries (stage %d, %u reads)",
+          GEN1_LOADER_ATTEMPTS, (int)g.stage, reads);
+}
+
+/* A load whose units are all answered, with one phase that arrives damaged a number of times: a block's sum is wrong, or the answer to
+ * a read does not come. */
+struct damaged_phase {
+    enum payload_step step;
+    uint8_t overlay_index;
+    uint16_t write_at;
+    unsigned times;
+    unsigned seen;
+    unsigned ends[8]; /* where each sending of the phase ends in the output */
+    uint16_t length;
+};
+
+static void run_damaged_load(struct sim_wire *sim, const Gen1VcProfile *profile, const uint8_t party[TEST_PARTY_LENGTH],
+                             struct damaged_phase *phases, unsigned count)
+{
+    sim_init(sim, UDS_WIRE_FAMILY_INTL, ((uint32_t)profile->title_id << 8) | 0x10u);
+    udsWireSetMaster(&sim->wire, true);
+    sim->wire.cartPress = true;
+    sim->wire.menuCart = 0xD5;
+    kHook.menuDone(NULL, &sim->wire);
+    memcpy(g.raw_party, party, TEST_PARTY_LENGTH);
+    g.rng_at = GEN1_RNG_LIST_LENGTH;
+    g.party_at = g.party_sent = TEST_PARTY_LENGTH;
+    g.patch_at = g.patch_sent = TEST_PATCH_LENGTH;
+    g.capture_phase = CAPTURE_DONE;
+    sim->wire.phase = UDS_WIRE_RAW;
+    sim_push(sim, 0xFF);
+    bool answered = false;
+    for (unsigned pass = 0; pass < 50000 && g.stage != GEN1_BATTLE_DONE && g.stage != GEN1_BATTLE_FAILED; ++pass) {
+        const unsigned before = sim->out_at;
+        udsWirePoll(&sim->wire, ++sim->now);
+        sim_push_n(sim, GEN1_NO_DATA, sim->out_at - before);
+        const bool answers = g.waiting_write || g.command.kind == CMD_READ_DATA;
+        if (!answers || g.command_at < g.command_length) {
+            answered = false;
+            continue;
+        }
+        if (answered) continue;
+        answered = true;
+        bool damaged = false;
+        for (unsigned i = 0; i < count; ++i) {
+            struct damaged_phase *phase = &phases[i];
+            if (g.step != phase->step) continue;
+            if (g.step == STEP_PAGE_WRITE && (g.overlay_index != phase->overlay_index || g.write_at != phase->write_at)) continue;
+            if (phase->seen < sizeof(phase->ends) / sizeof(phase->ends[0])) phase->ends[phase->seen] = sim->out_at;
+            phase->length = g.command_length;
+            damaged = phase->seen++ < phase->times;
+        }
+        if (g.waiting_write) {
+            const uint16_t sum = (uint16_t)(g.command.sum + (damaged ? 0x55 : 0));
+            const uint8_t status[] = {0, (uint8_t)sum, (uint8_t)(sum >> 8), 0};
+            sim_push_bytes(sim, status, sizeof(status));
+        } else if (!damaged) {
+            const bool checksum = g.step == STEP_CHECKSUM_READ;
+            const uint8_t high = checksum ? (uint8_t)(profile->checksum >> 8) : 0xF0;
+            const uint8_t reply[] = {2, (uint8_t)g.command.address, (uint8_t)(g.command.address >> 8), (uint8_t)g.command.length,
+                                     high, high, checksum ? (uint8_t)profile->checksum : (uint8_t)GEN1_NO_DATA};
+            sim_push_bytes(sim, reply, sizeof(reply));
+        }
+    }
+}
+
+static void test_damaged_blocks(void)
+{
+    const Gen1VcProfile *profile = find_profile("yellow_en", NULL);
+    CHECK(profile != NULL, "yellow_en exists for damaged blocks");
+    if (!profile) return;
+    uint8_t party[TEST_PARTY_LENGTH];
+    static uint8_t lead[128], clean[SIM_UNITS];
+    static struct sim_wire sim;
+    sample_party(party);
+    run_damaged_load(&sim, profile, party, NULL, 0);
+    CHECK(g.stage == GEN1_BATTLE_DONE, "a load without damage installs");
+    const unsigned clean_length = sim.out_at;
+    memcpy(clean, sim.out, clean_length);
+
+    struct {
+        const char *name;
+        struct damaged_phase phase;
+    } cases[] = {
+        {"the party", {.step = STEP_PARTY, .times = 1}},
+        {"the first block of a page", {.step = STEP_PAGE_WRITE, .overlay_index = 0, .times = 1}},
+        {"a later block of a page", {.step = STEP_PAGE_WRITE, .overlay_index = 1, .write_at = GEN1_WRITE_CHUNK, .times = 2}},
+        {"the launcher", {.step = STEP_LAUNCH, .times = 4}},
+        {"the checksum read", {.step = STEP_CHECKSUM_READ, .times = 1}},
+        {"the read after the setup", {.step = STEP_READY_READ, .times = 3}},
+    };
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        struct damaged_phase *phase = &cases[i].phase;
+        unsigned lead_length = 0;
+        if (phase->step == STEP_PAGE_WRITE) {
+            CHECK(profile->overlay_banks[phase->overlay_index].length > phase->write_at, "%s exists", cases[i].name);
+            lead_length = ref_select(lead, 0, profile->overlay_banks[phase->overlay_index].bank);
+        } else if (phase->step == STEP_CHECKSUM_READ || phase->step == STEP_READY_READ) {
+            const bool checksum = phase->step == STEP_CHECKSUM_READ;
+            uint8_t whole[128];
+            (void)ref_read(whole, 0, checksum ? 0x014E : profile->setup_map_address, checksum ? 2 : 1);
+            lead_length = GEN1_READ_GAP + 6u;
+            memcpy(lead, whole, lead_length);
+        }
+        run_damaged_load(&sim, profile, party, phase, 1);
+        CHECK(g.stage == GEN1_BATTLE_DONE && phase->seen == phase->times + 1,
+              "%s arrives damaged %u times and still installs (stage %d, sent %u times)", cases[i].name, phase->times,
+              (int)g.stage, phase->seen);
+        if (g.stage != GEN1_BATTLE_DONE || phase->seen != phase->times + 1) continue;
+        const unsigned again = lead_length + phase->length;
+        bool repeats = true;
+        for (unsigned n = 1; n < phase->seen; ++n) {
+            const unsigned end = phase->ends[n - 1];
+            if (phase->ends[n] - end != again || memcmp(sim.out + end, lead, lead_length) ||
+                memcmp(sim.out + end + lead_length, sim.out + phase->ends[0] - phase->length, phase->length)) repeats = false;
+        }
+        CHECK(repeats, "%s goes again whole, with the command that leads to it", cases[i].name);
+        const unsigned first = phase->ends[0], last = phase->ends[phase->seen - 1];
+        CHECK(sim.out_at == clean_length + phase->times * again && !memcmp(sim.out, clean, first) &&
+                  !memcmp(sim.out + last, clean + first, clean_length - first),
+              "%s is the only thing sent again (%u units, %u without damage)", cases[i].name, sim.out_at, clean_length);
+    }
+
+    struct damaged_phase several[] = {
+        {.step = STEP_RNG_LIST, .times = GEN1_LOADER_ATTEMPTS - 1},
+        {.step = STEP_PAGE_WRITE, .overlay_index = 0, .times = GEN1_LOADER_ATTEMPTS - 1},
+        {.step = STEP_PAGE_WRITE, .overlay_index = 0, .write_at = GEN1_WRITE_CHUNK, .times = GEN1_LOADER_ATTEMPTS - 1},
+        {.step = STEP_RUNTIME, .times = GEN1_LOADER_ATTEMPTS - 1},
+    };
+    run_damaged_load(&sim, profile, party, several, sizeof(several) / sizeof(several[0]));
+    CHECK(g.stage == GEN1_BATTLE_DONE, "each block has its own tries (stage %d, step %d)", (int)g.stage, (int)g.step);
+
+    struct damaged_phase lost = {.step = STEP_PAGE_WRITE, .overlay_index = 1, .times = 100};
+    run_damaged_load(&sim, profile, party, &lost, 1);
+    CHECK(g.stage == GEN1_BATTLE_FAILED && lost.seen == GEN1_LOADER_ATTEMPTS,
+          "a block that never arrives ends the load after %u tries (stage %d, sent %u times)", GEN1_LOADER_ATTEMPTS,
+          (int)g.stage, lost.seen);
 }
 
 static void test_rematch_and_cancel(void)
@@ -1169,11 +1348,13 @@ int main(void)
         test_slow_player(2, 0x80, player);
     }
     test_board_hosted_menu_echo();
+    test_raw_units_are_counted();
     test_raw_boundary_truncation();
     test_loader_ready_after_long_intro();
     test_read_phase_waits_for_settle();
     test_shifted_setup_read_fallback();
     test_stalled_read_times_out();
+    test_damaged_blocks();
     test_rematch_and_cancel();
     static const char *const ids[] = {
         "red_jp_11", "green_jp_11", "blue_jp", "yellow_jp_13",

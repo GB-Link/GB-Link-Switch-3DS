@@ -200,7 +200,7 @@ export async function testGen1CartBattle(check) {
     const { GbLinkPassive } = await import('../src/services/GbLinkPassive.js');
     const { RBYUtils } = await import('../src/services/RBYUtils.js');
     const { linkMenuChoice } = await import('../src/services/RBYCableClub.js');
-    const { meetAtLinkMenu } = await import('../js/vc/cable-club.js?v=149');
+    const { meetAtLinkMenu } = await import('../js/vc/cable-club.js?v=152');
     const { VcGame } = await import('../src/services/VcGame.js');
     const { loadTrade } = await import('../js/vc/side.js');
     const catalogue = payload.GEN1_BATTLE_PAYLOADS;

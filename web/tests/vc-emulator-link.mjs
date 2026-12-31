@@ -1,10 +1,10 @@
 // Tests for the page's browser-emulator link to a 3DS; no ROM or hardware:
 // node web/tests/vc-emulator-link.mjs (also run by web/tests/run.mjs)
 
-import { VcBattleRandom, battleRandomHook } from '../src/services/VcBattleRandom.js?v=149';
-import { VcEmulatorLink } from '../src/services/VcEmulatorLink.js?v=149';
-import { VcBoard } from '../src/services/VcBoard.js?v=149';
-import { VC, ROOM } from '../src/services/VcWire.js?v=149';
+import { VcBattleRandom, battleRandomHook } from '../src/services/VcBattleRandom.js?v=152';
+import { VcEmulatorLink } from '../src/services/VcEmulatorLink.js?v=152';
+import { VcBoard } from '../src/services/VcBoard.js?v=152';
+import { VC, ROOM } from '../src/services/VcWire.js?v=152';
 
 const SEED = 0x12345678;
 const SECOND_SEED = 0x90abcdef;

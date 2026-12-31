@@ -2,13 +2,19 @@
 //
 // The 3DS's side of the table's sync outlasts this end's. Until it is over the board takes no transfer for the blocks and cannot hold
 // one, but it already shows the 3DS's FD. The 3DS's list, its party and ours have to come out in place however long the wait was.
+// A Gen 1 game waits without a limit only in the table's sync, so in a trade the sync comes after the question about the mode and,
+// buffered, after the other player's party.
 
-import { VcConnection } from '../src/services/VcConnection.js?v=149';
-import { GSCBattling } from '../src/services/GSCBattling.js?v=149';
-import { RBYBattling } from '../src/services/RBYBattling.js?v=149';
-import { VcGame } from '../src/services/VcGame.js?v=149';
-import { useVcForBattle } from '../src/services/VcTrading.js?v=149';
-import { PHASE } from '../src/services/VcWire.js?v=149';
+import { readFileSync } from 'node:fs';
+import { VcConnection } from '../src/services/VcConnection.js?v=152';
+import { GSCBattling } from '../src/services/GSCBattling.js?v=152';
+import { RBYBattling } from '../src/services/RBYBattling.js?v=152';
+import { RBYTrading } from '../src/services/RBYTrading.js?v=152';
+import { WebSocketClient } from '../src/services/WebSocketClient.js?v=152';
+import { VcGame } from '../src/services/VcGame.js?v=152';
+import { useVcForBattle, useVcForTrade } from '../src/services/VcTrading.js?v=152';
+import { joinRoom } from '../js/vc/room.js';
+import { PHASE } from '../src/services/VcWire.js?v=152';
 
 const FD = 0xFD;
 const FE = 0xFE;
@@ -87,7 +93,56 @@ async function seated(gen, board) {
     return { session, game };
 }
 
+/** A 3DS in a Gen 1 trade whose other player has the other mode, takes `ANSWER_MS` over the question and gives in. */
+async function tradeTable(check, buffered) {
+    const ANSWER_MS = 700;
+    const name = `Gen 1 trade that ends ${buffered ? 'buffered' : 'synchronous'}`;
+    const [wsA, wsB] = joinRoom(WebSocketClient, 1, false);
+    const ours = new RBYTrading({}, wsA, () => {}, 'link', false, false, { language: 2 });
+    useVcForTrade(ours, { readsAhead: true }, 1, { prefersBuffered: buffered });
+    const events = [];
+    const game = ours.vcGame;
+    game.role = async () => {};
+    game.followLinkMenu = async () => 0xD4;
+    let syncs = 0;
+    game.syncNybble = async () => { if (++syncs === 2) events.push('table'); return 0; };
+    game.waitAtTable = async () => {
+        events.push(wsA.recvDict.FLL1 ? 'party kept' : 'no party');
+        ours.stopTrade = true;
+        throw Object.assign(new Error('Stopped'), { isStop: true });
+    };
+    const theirs = new RBYTrading({}, wsB, () => {}, 'link', !buffered, false, {
+        language: 2,
+        negotiationPrompt: async () => { await sleep(ANSWER_MS); events.push('answered'); return true; },
+    });
+    theirs.followsPeerMode = true; // draws a 0, and the lower number is asked
+    theirs.ownCounterId = 7;
+    const other = (async () => {
+        theirs.sendSessionIdentity();
+        theirs.ws.sendData('BUF1', Uint8Array.of(theirs.ownCounterId++, theirs.bufferedModeValue()));
+        await theirs.completeBufferedNegotiation();
+        if (!buffered) return;
+        await sleep(ANSWER_MS);
+        events.push('party');
+        theirs.ws.sendData('FLL1', new Uint8Array(630).fill(1));
+    })();
+    await Promise.race([Promise.all([ours.startTrade(), other]), sleep(9000)]);
+    ours.stopTrade = theirs.stopTrade = true;
+    const wanted = buffered ? 'answered,party,table,party kept' : 'answered,table,no party';
+    check(events.join() === wanted, `${name}: the table's sync comes once everything is settled (${events})`);
+}
+
 export async function testTableWait(check) {
+    const fetched = globalThis.fetch;
+    globalThis.fetch = async (url) => {
+        const file = readFileSync(new URL(`../${String(url).replace(/^\.?\//, '').replace(/\?.*$/, '')}`, import.meta.url));
+        return { ok: true, arrayBuffer: async () => Uint8Array.from(file).buffer, text: async () => file.toString('utf8'), json: async () => JSON.parse(file.toString('utf8')) };
+    };
+    try {
+        await Promise.all([tradeTable(check, false), tradeTable(check, true)]);
+    } finally {
+        globalThis.fetch = fetched;
+    }
     await Promise.all([1, 2].flatMap((gen) => [[true, 1200], [true, 0], [false, 0]].map(async ([ahead, waitMs]) => {
         const name = `Gen ${gen}${ahead ? '' : ', a board that shows no blocks ahead'}, ${waitMs} ms at the table`;
         const list = run(10, 3);

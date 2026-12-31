@@ -4,7 +4,7 @@
 // frames, and its next turn starts with the last byte it got (LinkTransfer). `rtt`: what one byte takes over USB, which decides
 // where in those frames the page's repeats end.
 
-import { GSCBattling } from '../src/services/GSCBattling.js?v=149';
+import { GSCBattling } from '../src/services/GSCBattling.js?v=152';
 
 const FRAME_MS = 70224 / 4194.304;
 const FE = 0xFE;

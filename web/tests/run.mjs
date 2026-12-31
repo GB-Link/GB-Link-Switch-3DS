@@ -23,6 +23,7 @@ import { testSyncTail } from './sync-tail.mjs';
 import { testLaterTables } from './later-tables.mjs';
 import { testHeldBlock } from './held-block.mjs';
 import { testBattleTurns } from './battle-turns.mjs';
+import { testBattleParties } from './battle-parties.mjs';
 import { testVcRooms } from './vc-rooms.mjs';
 import { testVcEmulatorLink, testVcBoardStateRace } from './vc-emulator-link.mjs';
 
@@ -362,6 +363,7 @@ await testBattleRoles(check);
 testVcRooms(check);
 await testGen1VcBattle(check);
 await testGen1OnlineBattle(check);
+await testBattleParties(check);
 await testVcEmulatorLink(check);
 await testVcBoardStateRace(check);
 

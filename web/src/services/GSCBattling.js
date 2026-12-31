@@ -20,11 +20,11 @@
  * a page that clocks the 3DS can still put the 3DS in either battle seat.
  */
 
-import { GSCTrading } from './GSCTrading.js?v=149';
-import { TradingProtocol } from './TradingProtocol.js?v=149';
-import { GSCUtils } from './GSCUtils.js?v=149';
-import { GSCPokemonInfo } from './GSCPokemonInfo.js?v=149';
-import { GSCTradingData } from './GSCTradingDataUtils.js?v=149';
+import { GSCTrading } from './GSCTrading.js?v=152';
+import { TradingProtocol } from './TradingProtocol.js?v=152';
+import { GSCUtils } from './GSCUtils.js?v=152';
+import { GSCPokemonInfo } from './GSCPokemonInfo.js?v=152';
+import { GSCTradingData } from './GSCTradingDataUtils.js?v=152';
 
 export class GSCBattling extends GSCTrading {
     constructor(usb, ws, logger, tradeType = 'battle', isBuffered = false, doSanityChecks = true, options = {}) {

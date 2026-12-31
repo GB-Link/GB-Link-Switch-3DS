@@ -11,7 +11,7 @@ Game Boy Advance, from a game played in your browser, or from your PC.
   Sapphire, Emerald, FireRed or LeafGreen played in it trades and battles with the Switch
   just like a real GBA, and you need only the ESP32 board.
 - **Online with Celio.** Trade and battle over the internet with anyone on
-  [Celio](https://celio.gblink.io/): your Switch with their Game Boy Advance
+  [Celio](https://celiolink.net/): your Switch with their Game Boy Advance
   (Ruby, Sapphire, Emerald, FireRed or LeafGreen on a GB-Link or in an emulator), or with
   another Switch through this page. You need only the ESP32 board.
 - **PC to Switch.** Only have a Switch? All you need is an ESP32 board, no GBA and no
@@ -224,7 +224,7 @@ linked at the Cable Club. Keep the tab open while you play.
 
 Pick *Online with Celio* at the top of the page. Create a session and send its Session Id
 to a Celio user, or join theirs; Game Boy Advance and emulator players connect at
-<https://celio.gblink.io/>, another Switch player uses this page. Press
+<https://celiolink.net/>, another Switch player uses this page. Press
 *Start* once they have joined. Whoever presses *Start* first leads: if that is you, lead a
 group on the Switch; otherwise the page opens a group for the Switch to join and asks which
 room the Switch goes to. The other player talks to their Cable Club attendant for the same

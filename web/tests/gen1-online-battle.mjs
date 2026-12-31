@@ -14,16 +14,21 @@ const BATTLE = 0x60;
 const RED_EN = 0x00171010;
 const RED_CHECKSUM = 0x91e6;
 const TURN_MS = 250; // both games play the turn before the next choice
+const OVER = 'over'; // in a script: the battle ends and the 3DS sits at the table again
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const same = (a, b) => a?.length === b?.length && a.every((byte, i) => byte === b[i]);
-const contains = (haystack, needle) => {
+export const times = (haystack, needle) => {
+    let found = 0;
     outer: for (let at = 0; at + needle.length <= haystack.length; at++) {
         for (let i = 0; i < needle.length; i++) if (haystack[at + i] !== needle[i]) continue outer;
-        return true;
+        found++;
     }
-    return false;
+    return found;
 };
+const contains = (haystack, needle) => times(haystack, needle) > 0;
+// A party as the 3DS's payload carries it, as far as its first block goes for sure: the count, the species list and the first Pokémon
+export const partyHead = (raw) => raw.slice(11, 63);
 
 // Six of one species, legal enough for the readers; `mark` tells the parties apart, and one byte needs the patch list
 export function party(species, mark) {
@@ -44,10 +49,13 @@ export function party(species, mark) {
     return raw;
 }
 
-// The 3DS's game: at the table it gives its list, party and patches for whatever comes; in the battle it plays its script
-class FakeVcGame {
-    constructor(parts, script) {
+// The 3DS's game: at the table it gives its list, party and patches for whatever comes; in the battle it plays its script. Its player
+// sits down `sitsAfter` ms after the page first looks, and the table's sync is over (`syncedAt`) once the page has answered it.
+export class FakeVcGame {
+    constructor(parts, script, sitsAfter = 0) {
         this.parts = parts;
+        this.sitsAfter = sitsAfter;
+        this.satAt = this.syncedAt = null;
         this.script = [...script];
         this.heard = [];
         this.given = [];
@@ -60,8 +68,17 @@ class FakeVcGame {
     async frames() {}
     async look() { return null; }
 
+    async _sitDown() {
+        if (this.satAt !== null) return;
+        await sleep(this.sitsAfter);
+        this.satAt ??= performance.now();
+    }
+
     async syncNybble(high, nybble) {
-        if (this.inBattle) {
+        if (this.syncedAt === null) {
+            await this._sitDown();
+            this.syncedAt = performance.now();
+        } else if (this.inBattle) {
             this.heard.push(nybble);
             this.script.shift();
             await sleep(TURN_MS);
@@ -70,10 +87,18 @@ class FakeVcGame {
     }
 
     async peek(high) {
+        if (this.syncedAt === null) {
+            await this._sitDown();
+            return high;
+        }
         this.inBattle = true;
         while (!this.script.length) {
             if (this.stopped?.()) throw Object.assign(new Error('stopped'), { isStop: true });
             await sleep(5);
+        }
+        if (this.script[0] === OVER) {
+            this.script.shift();
+            return FD;
         }
         return high | this.script[0];
     }
@@ -95,20 +120,33 @@ export async function modules(dir) {
     return { ...ws, ...battling, ...vc, ...payload, ...utils };
 }
 
-function wire(m, raw) {
+export function wire(m, raw) {
     const out = Uint8Array.from(raw);
     const patches = new Uint8Array(197);
     m.RBYUtils.createPatchesData(out, patches, false);
     return [out, patches];
 }
 
+/** `raw` as the page's checks leave it, for the tests that play with them on. */
+export async function checkedParty(m, raw) {
+    const [ws] = joinRoom(m.WebSocketClient, 1, true);
+    const session = new m.RBYBattling({}, ws, () => {}, 'battle', true, true, { language: 2, battleTurnTime: 0 });
+    await session.loadBattleData();
+    session.prepareChecksForSection();
+    const [checked, patches] = wire(m, raw).map((section, i) => session.checkedSectionData(section, section.length,
+        session.SECTION_FILLERS?.[i + 1] || {}, session.getSectionChecker(i + 1, true), i + 1));
+    const party = Uint8Array.from(checked);
+    m.RBYUtils.applyPatches(party, patches, false);
+    return party;
+}
+
 /** One 3DS online: { session, link, game, lines }. */
-export async function player3ds(m, ws, raw, list, script, { readsAhead = true, player1 = false } = {}) {
+export async function player3ds(m, ws, raw, list, script, { readsAhead = true, player1 = false, sitsAfter = 0, checks = false } = {}) {
     const lines = [];
     const link = Object.assign(new FakeVcLink(RED_CHECKSUM), { readsAhead });
-    const game = new FakeVcGame([list, ...wire(m, raw)], script);
+    const game = new FakeVcGame([list, ...wire(m, raw)], script, sitsAfter);
     const log = (text) => lines.push(text);
-    const session = new m.RBYBattling(link, ws, log, 'battle', false, false, {
+    const session = new m.RBYBattling(link, ws, log, 'battle', false, checks, {
         language: 2, battleTurnTime: 0, negotiationPrompt: async () => readsAhead,
     });
     m.useVcForBattle(session, link, 1, { game, canBePlayer1: player1, prefersPlayer1: player1 });
@@ -197,6 +235,37 @@ export async function testGen1OnlineBattle(check, { modes = [true, false], seats
                 `the shared list is in both payloads (${mode})`);
         });
 
+        // Three battles in one session, the second 3DS late at the first table: the other one is kept in its table's sync until then, and
+        // each battle has the whole exchange, the battle code included
+        const twice = modes.map(async (readsAhead) => {
+            const [legalA, legalB] = [await checkedParty(m, ours), await checkedParty(m, theirs)];
+            const [wsA, wsB] = joinRoom(m.WebSocketClient, 1, true);
+            const a = await player3ds(m, wsA, legalA, listA, [1, 2, OVER, 3, OVER, 1], { readsAhead, checks: true });
+            const b = await player3ds(m, wsB, legalB, listB, [2, 1, OVER, 2, OVER, 3], { readsAhead, checks: true, sitsAfter: 1500 });
+            const starts = [0, 0];
+            for (const [i, { session }] of [a, b].entries()) {
+                const send = session.sendTransferSyncTransfer;
+                session.sendTransferSyncTransfer = function () { starts[i]++; return send.call(this); };
+            }
+            const mode = readsAhead ? 'synchronous' : 'buffered';
+            const done = (async () => {
+                while ((a.game.script.length || b.game.script.length) && !a.session.stopTrade) await sleep(20);
+                a.session.stopTrade = b.session.stopTrade = true;
+            })();
+            check(await over([a, b], 20000), `two 3DSs online finish three ${mode} Gen 1 battles`);
+            await done;
+            const errors = [...a.lines, ...b.lines].filter((line) => /\[ERROR\]/.test(line));
+            check(!errors.length, `no error in three battles (${mode}): ${errors[0] ?? ''}`);
+            check(same(a.game.heard, [2, 1, 2, 3]) && same(b.game.heard, [1, 2, 3, 1]), `each 3DS got the other's turns in every battle (${mode})`);
+            check(a.game.given.length === 9 && b.game.given.length === 9, `each battle has its table exchange (${mode})`);
+            check(a.link.armed === 3 && b.link.armed === 3, `the battle code goes in for each battle (${mode})`);
+            const parties = [times(a.link.bytes, partyHead(legalB)), times(b.link.bytes, partyHead(legalA))];
+            check(same(parties, [3, 3]), `each 3DS is given the other player's whole party in every battle (${mode}): ${parties} of 3`);
+            const each = readsAhead ? 3 : 0;
+            check(starts[0] === each && starts[1] === each, `the other player is told of each battle's start (${mode}): ${starts}`);
+            if (readsAhead) check(a.game.syncedAt >= b.game.satAt, 'the first 3DS leaves its table\'s sync once the other player has sat down');
+        });
+
         // A Game Boy that plays buffered, as Player 2 of the server's list and as Player 1 with its own
         const boys = seats.map(async (player1) => {
             const [wsA, wsB] = joinRoom(m.WebSocketClient, 1, true);
@@ -249,7 +318,7 @@ export async function testGen1OnlineBattle(check, { modes = [true, false], seats
             check(same(vc.session.lastRandom, listA) && same(lists.at(-1), listA) && contains(vc.link.bytes, listA), `both games play with the 3DS's list (${who})`);
             check(!vc.lines.some((line) => /\[ERROR\]|placeholder|ghost/i.test(line)), `the 3DS needed no first pass (${who})`);
         });
-        await Promise.all([...pairs, ...boys, seated, ...joining]);
+        await Promise.all([...pairs, ...twice, ...boys, seated, ...joining]);
     } finally {
         globalThis.fetch = fetched;
         console.log = quiet;

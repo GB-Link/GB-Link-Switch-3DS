@@ -29,6 +29,11 @@
 #define GEN1_LOADER_WAIT_MS 60000u
 #define GEN1_PHASE_WAIT_MS 8000u
 #define GEN1_SETTLE_MS 25u
+/* The game takes its last byte a second time when the next one is more than about 0.7 s late, so a pause of the wireless link
+ * damages the block it falls into. The loader answers a block with its sum and then waits for the next command: a damaged one goes
+ * again. The wait covers a late answer and ends before the game takes a byte twice. */
+#define GEN1_ANSWER_WAIT_MS 250u
+#define GEN1_LOADER_ATTEMPTS 5u
 #define GEN1_FD 0xFDu
 #define GEN1_NO_DATA 0xFEu
 #define GEN1_BATTLE_ACTION 0x60u
@@ -130,6 +135,7 @@ struct gen1_battle {
     uint8_t setup_map;
 
     enum payload_step step;
+    uint8_t attempt;
     struct raw_command command;
     uint16_t command_length;
     uint16_t command_at;
@@ -667,9 +673,24 @@ static void begin_command(struct UDSWire *wire)
     g.phase_started_ms = 0;
 }
 
+/* The loader has not confirmed the block, or its answer to a read did not come: again, with the command that leads to it. */
+static bool send_again(struct UDSWire *wire)
+{
+    if (g.attempt >= GEN1_LOADER_ATTEMPTS) return false;
+    ++g.attempt;
+    trace(wire, "gen1: VC phase %u at $%04X+%u arrived damaged; sending it again", (unsigned)g.step,
+          (unsigned)g.command.address, (unsigned)g.command.length);
+    if (g.step == STEP_PAGE_WRITE) g.step = STEP_PAGE_SELECT;
+    else if (g.step == STEP_CHECKSUM_READ) g.step = STEP_CHECKSUM_COMMAND;
+    else if (g.step == STEP_READY_READ) g.step = STEP_READY_COMMAND;
+    begin_command(wire);
+    return true;
+}
+
 static void advance_step(struct UDSWire *wire)
 {
     if (g.step != STEP_DONE) trace(wire, "gen1: VC phase %u complete", (unsigned)g.step);
+    if (g.status_seen || g.read_seen) g.attempt = 1;
     if (g.step == STEP_PAGE_WRITE) {
         const Gen1OverlaySlice *part = &g.profile->overlay_banks[g.overlay_index];
         g.write_at = (uint16_t)(g.write_at + g.command.length);
@@ -895,7 +916,7 @@ static void raw_poll(struct UDSWire *wire, uint32_t now_ms)
     }
 
     if (g.waiting_write && !g.status_seen) {
-        if (now_ms - g.phase_started_ms >= GEN1_PHASE_WAIT_MS) {
+        if (now_ms - g.phase_started_ms >= GEN1_ANSWER_WAIT_MS && !send_again(wire)) {
             trace(wire, "gen1: write timeout step %u at $%04X+%u, sum $%04X, %u replies",
                   (unsigned)g.step, (unsigned)g.command.address, (unsigned)g.command.length,
                   (unsigned)g.command.sum, (unsigned)g.reply_length);
@@ -939,7 +960,7 @@ static void raw_poll(struct UDSWire *wire, uint32_t now_ms)
                 }
             }
             if (!g.read_seen) {
-                if (now_ms - g.phase_started_ms >= GEN1_PHASE_WAIT_MS) {
+                if (now_ms - g.phase_started_ms >= GEN1_ANSWER_WAIT_MS && !send_again(wire)) {
                     trace_replies(wire, g.step == STEP_CHECKSUM_READ
                                           ? "gen1: checksum replies"
                                           : "gen1: setup read replies");
@@ -974,6 +995,7 @@ static void start_raw(struct UDSWire *wire, uint32_t now_ms)
     }
     g.stage = GEN1_BATTLE_RAW;
     g.step = STEP_WAIT_LOADER;
+    g.attempt = 1;
     g.loader_started_ms = now_ms;
     g.profile = NULL;
     memset(&g.command, 0, sizeof(g.command));

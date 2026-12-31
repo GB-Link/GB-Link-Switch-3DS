@@ -20,8 +20,8 @@ import {
     GEN1_COLOSSEUM_PROFILES,
     GEN1_UNIVERSAL_LOADER,
     UNIVERSAL,
-} from './Gen1BattlePayload.js?v=149';
-import { RBYUtils } from './RBYUtils.js?v=149';
+} from './Gen1BattlePayload.js?v=152';
+import { RBYUtils } from './RBYUtils.js?v=152';
 
 const FD = 0xFD;
 const NO_INPUT = 0xFE;

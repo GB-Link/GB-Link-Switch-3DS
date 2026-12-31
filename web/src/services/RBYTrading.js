@@ -9,9 +9,9 @@
  * - No eggs, no mail
  */
 
-import { GSCTrading } from './GSCTrading.js?v=149';
-import { RBYUtils } from './RBYUtils.js?v=149';
-import { RBYTradingData, RBYChecks } from './RBYTradingDataUtils.js?v=149';
+import { GSCTrading } from './GSCTrading.js?v=152';
+import { RBYUtils } from './RBYUtils.js?v=152';
+import { RBYTradingData, RBYChecks } from './RBYTradingDataUtils.js?v=152';
 
 export class RBYTrading extends GSCTrading {
     constructor(usb, ws, logger, tradeType = 'pool', isBuffered = false, doSanityChecks = true, options = {}) {
@@ -166,6 +166,7 @@ export class RBYTrading extends GSCTrading {
             })();
             // Surfaced when awaited in the loop below
             negotiationPromise.catch(() => {});
+            this.negotiation = negotiationPromise;
         }
 
         // Main trading loop

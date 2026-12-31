@@ -289,9 +289,11 @@ void udsWireSetMaster(struct UDSWire* wire, bool master) {
 	wire->rnWatch = false;
 }
 
+// Around and during the raw stream: the 3DS answers every raw unit with one of its own, and both sides count there too. The next
+// table's blocks are placed by the two counts.
 static void _discardRawReceive(struct UDSWire* wire) {
 	uint8_t byte;
-	while (wire->inner.pop(wire->inner.context, &byte)) { /* discarded */ }
+	while (_countPop(wire, &byte)) { /* discarded */ }
 }
 
 static void _rawReplyClear(struct UDSWire* wire) {
@@ -388,8 +390,7 @@ bool udsWireRawReplyPending(const struct UDSWire* wire) {
 
 void udsWireRawClear(struct UDSWire* wire) {
 	if (wire->phase != UDS_WIRE_RAW) return;
-	uint8_t byte;
-	while (wire->inner.pop(wire->inner.context, &byte)) { /* discard */ }
+	_discardRawReceive(wire);
 	wire->rawSent = wire->rawReceived = 0;
 	_rawReplyClear(wire);
 }
@@ -474,7 +475,7 @@ static void _pollRaw(struct UDSWire* wire, uint32_t nowMs) {
 
 	if (wire->phase == UDS_WIRE_RAW) {
 		uint8_t unit;
-		while (wire->inner.pop(wire->inner.context, &unit)) {
+		while (_countPop(wire, &unit)) {
 			++wire->rawReceived;
 			_rawReplyPush(wire, unit);
 		}
@@ -1274,7 +1275,7 @@ enum UDSWirePeek udsWirePeek(struct UDSWire* wire, uint8_t high, bool answer, ui
 				*unit = byte;
 				return UDS_WIRE_PEEK_WAITING;
 			}
-			wire->inner.pop(wire->inner.context, &byte);
+			_countPop(wire, &byte);
 			wire->postRawPrompted = false;
 			if (wire->postRawTrace < 16) {
 				++wire->postRawTrace;

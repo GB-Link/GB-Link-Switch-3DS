@@ -20,11 +20,11 @@
  * server's ordinary battle messages.
  */
 
-import { GEN1_COLOSSEUM_PROFILES, GEN1_UNIVERSAL_LOADER } from './Gen1BattlePayload.js?v=149';
-import { GEN1_VC_BATTLE_PROFILES, gen1VcProfilesForTitle } from './Gen1VcBattlePayload.js?v=149';
-import { wirePartyForCartridge } from './Gen1CartBattle.js?v=149';
-import { RBYUtils } from './RBYUtils.js?v=149';
-import { sleep } from './Timers.js?v=149';
+import { GEN1_COLOSSEUM_PROFILES, GEN1_UNIVERSAL_LOADER } from './Gen1BattlePayload.js?v=152';
+import { GEN1_VC_BATTLE_PROFILES, gen1VcProfilesForTitle } from './Gen1VcBattlePayload.js?v=152';
+import { wirePartyForCartridge } from './Gen1CartBattle.js?v=152';
+import { RBYUtils } from './RBYUtils.js?v=152';
+import { sleep } from './Timers.js?v=152';
 
 const FD = 0xfd;
 const NO_INPUT = 0xfe;
@@ -39,7 +39,11 @@ const RAW_PHASE_SETTLE_MS = 25;
 const RAW_REPLY_TIMEOUT_MS = 2000;
 const RAW_REPLY_QUIET_MS = 80;
 const RAW_READ_TAIL = 48;
+const RAW_CONSUME_TIMEOUT_MS = 60000;
 const VC_LOADER_TIMEOUT_MS = 60000;
+// The game takes its last byte a second time when the next one is more than about 0.7 s late, so a pause of the wireless link
+// damages the block it falls into. The loader answers a block with its sum and then waits for the next command: a damaged one goes again.
+const LOADER_ATTEMPTS = 5;
 const SECTION_LENGTHS = [10, 418, 197];
 const WRITE_CHUNK = 512;
 const RAW_PHASE_GAP = 32;
@@ -197,6 +201,7 @@ const writePhases = (name, address, data, bank = null) => {
             kind: 'write',
             bytes: writeBytes(address + at, chunk),
             checksum: writeChecksum(chunk),
+            bank,
         });
     }
     if (bank !== null && phases.length) {
@@ -255,7 +260,8 @@ export function buildVcProfilePhases(profile, gameBoyParty, sharedRandomList, vc
     phases.push(...writePhases('runtime', profile.overlayRuntimeAddress, profile.overlayRuntime));
     phases.push(...writePhases('exit', profile.exitRuntimeAddress, profile.exit));
     phases.push(...writePhases('launch', profile.launchAddress, profile.launch));
-    phases.push({ name: 'launch-exec', kind: 'exec', bytes: execBytes(profile.launchAddress) });
+    // The 3DS answers the last byte with its first battle action, for which its player may take any time
+    phases.push({ name: 'launch-exec', kind: 'exec', bytes: execBytes(profile.launchAddress), untilFirstAction: true });
     return phases;
 }
 
@@ -389,9 +395,16 @@ export class Gen1VcBattle {
     attachOnline() {
         this.vc.bufferedBattle = this.vc.synchronousBattle = async () => {
             if (!this.rawArmed) await this.arm();
+            // From a finished battle to the next the 3DS can be past its table's sync already
+            if (!this.playerReady) await this._waitForPlayer();
+            this.playerReady = false;
             const result = await this._runOnline();
             this._applyProtocolParties(this.vc, result.vcParty, result.peerParty, result.random);
             return true;
+        };
+        this.vc.beforeTable = async () => {
+            if (this._startsTogether()) await this.vc.seated();
+            await this._waitForPlayer();
         };
         return this;
     }
@@ -422,6 +435,11 @@ export class Gen1VcBattle {
             exchange.then(finish, finish);
         }
         return this.exchangePromise;
+    }
+
+    /** Each table exchange starts the checks afresh: they count the species of the party they pass, and take no more than it has. */
+    _startExchange() {
+        for (const protocol of [this.vc, this.gb]) protocol?.checks?.resetSpeciesItemList?.();
     }
 
     async _waitForTable() {
@@ -482,6 +500,7 @@ export class Gen1VcBattle {
         if (!this.triggerProfile) throw new Error(`Gen 1 language ${this.language} has no Colosseum trigger.`);
         this._status('gb', 'Both games are at the Colosseum table', 'Exchanging the real parties once.', 'active');
         await this._waitForTable();
+        this._startExchange();
         const vcPlayer = this.vc.isPlayer1 ? 1 : 2;
         if ((vcPlayer === 1) === Boolean(this.gb.isDeviceMaster)) {
             throw new Error('A Gen 1 battle needs one game as Player 1 and the other as Player 2.');
@@ -557,6 +576,23 @@ export class Gen1VcBattle {
         return [party, patches];
     }
 
+    /** Synchronous, the exchange of a battle starts once both players sit at the table. */
+    _startsTogether() {
+        return !this.vc.isBuffered && this.vc.otherPokemon === null;
+    }
+
+    async _waitForPlayer() {
+        const { vc } = this;
+        this.playerReady = true;
+        if (!this._startsTogether()) return;
+        vc.sendTransferSyncTransfer();
+        this._status('vc', 'Waiting for the other player to start the battle…');
+        if (!(await vc.getTransferSyncTransfer())) {
+            throw vc.stopTrade ? Object.assign(new Error('Gen 1 battle stopped'), { isStop: true })
+                : new Error('The other player never started the battle');
+        }
+    }
+
     /**
      * The table exchange with a player online. The VC returns its party for the trigger and then waits in the loader for as long
      * as the other player takes, so neither mode needs a first pass here. The list is Player 1's, or the server's when both games
@@ -564,17 +600,10 @@ export class Gen1VcBattle {
      */
     async _runOnline() {
         const { vc } = this;
+        this._startExchange();
         const synchronous = !vc.isBuffered;
         const again = vc.otherPokemon !== null;
         const vcPlayer = vc.isPlayer1 ? 1 : 2;
-        if (synchronous && !again) {
-            vc.sendTransferSyncTransfer();
-            this._status('vc', 'Waiting for the other player to start the battle…');
-            if (!(await vc.getTransferSyncTransfer())) {
-                throw vc.stopTrade ? Object.assign(new Error('Gen 1 battle stopped'), { isStop: true })
-                    : new Error('The other player never started the battle');
-            }
-        }
         const listed = new Uint8Array(await vc.readVcSectionRaw(0, new Uint8Array(10), true));
         const [rawParty, rawPatches] = await this._exchangeTrigger();
         const vcParty = Uint8Array.from(rawParty);
@@ -587,7 +616,11 @@ export class Gen1VcBattle {
             if (again) {
                 peerSections = vc.otherPokemon.createTradingData();
             } else if (synchronous) {
-                peerSections = [null, await vc.swapSection(1, rawParty), await vc.swapSection(2, rawPatches)];
+                peerSections = [null];
+                for (const [index, own] of [[1, rawParty], [2, rawPatches]]) {
+                    vc.prepareChecksForSection?.();
+                    peerSections[index] = await vc.swapSection(index, own);
+                }
                 vc.resetTransferSyncTransfer();
             }
             if (!synchronous) {
@@ -685,12 +718,12 @@ export class Gen1VcBattle {
         }
     }
 
-    async _exchangeRaw(bytes, { settle = true, graceMs = RAW_PHASE_SETTLE_MS } = {}) {
+    async _exchangeRaw(bytes, { settle = true, graceMs = RAW_PHASE_SETTLE_MS, waitMs = RAW_CONSUME_TIMEOUT_MS } = {}) {
         if (this.rawBatch) await this._exchangeRawBatch(bytes);
         else await this._exchangeRawBytes(bytes);
         if (!settle) return;
 
-        const deadline = Date.now() + 60000;
+        const deadline = Date.now() + waitMs;
         let quiet = 0;
         for (;;) {
             if (this._stopped()) throw Object.assign(new Error('Gen 1 battle stopped'), { isStop: true });
@@ -745,32 +778,7 @@ export class Gen1VcBattle {
         await this._waitForVcLoader();
         this.log('3DS VC loader: installing the universal loader');
         await this._exchangeRaw(buildVcLoaderPrologue());
-        await this.vcLink.clearRawReplies();
-        const [probeCommand, probeRead] = buildVcRomReadPhases(
-            VC_ROM_CHECKSUM_ADDRESS, VC_ROM_CHECKSUM_LENGTH,
-        );
-        this.log('3DS VC loader: reading the ROM checksum');
-        await this._exchangeRaw(probeCommand);
-        this.log('3DS VC loader: checksum command settled; sending the read preamble');
-        await this._exchangeRaw(probeRead, { graceMs: 0 });
-        const replies = await this._collectRawReplies();
-        const bytes = decodeVcRomRead(replies, VC_ROM_CHECKSUM_ADDRESS, VC_ROM_CHECKSUM_LENGTH);
-        let checksum = bytes ? ((bytes[0] << 8) | bytes[1]) : null;
-        if (checksum === null) {
-            // The UDS pairing can add or drop idle units around the serial
-            // response. The checksums are unique, so recover from an exact
-            // candidate match even when the echoed command is shifted.
-            const matches = this.profiles.filter((each) => repliesContainChecksum(replies, each.romChecksum));
-            if (matches.length === 1) {
-                checksum = matches[0].romChecksum;
-                this.log(`3DS VC loader checksum 0x${checksum.toString(16).padStart(4, '0')} matched the raw reply stream`);
-            }
-        }
-        if (checksum === null) {
-            const hex = Array.from(replies, (byte) => byte.toString(16).padStart(2, '0')).join(' ');
-            this.log(`3DS VC loader checksum replies: ${hex}`);
-            throw new Error(`The 3DS VC loader did not return a ROM checksum (${replies.length} reply bytes).`);
-        }
+        const checksum = await this._readRomChecksum();
         const profile = this.profiles.find((each) => each.romChecksum === checksum);
         if (!profile) {
             const names = this.profiles.map((each) => `${each.name} (0x${each.romChecksum.toString(16)})`).join(', ');
@@ -778,6 +786,36 @@ export class Gen1VcBattle {
         }
         this.profile = profile;
         this.log(`3DS VC ROM checksum 0x${checksum.toString(16).padStart(4, '0')}: ${profile.name}`);
+    }
+
+    async _readRomChecksum() {
+        const [probeCommand, probeRead] = buildVcRomReadPhases(
+            VC_ROM_CHECKSUM_ADDRESS, VC_ROM_CHECKSUM_LENGTH,
+        );
+        for (let attempt = 1; ; attempt++) {
+            await this.vcLink.clearRawReplies();
+            this.log('3DS VC loader: reading the ROM checksum');
+            await this._exchangeRaw(probeCommand);
+            this.log('3DS VC loader: checksum command settled; sending the read preamble');
+            await this._exchangeRaw(probeRead, { graceMs: 0 });
+            const replies = await this._collectRawReplies();
+            const bytes = decodeVcRomRead(replies, VC_ROM_CHECKSUM_ADDRESS, VC_ROM_CHECKSUM_LENGTH);
+            if (bytes) return (bytes[0] << 8) | bytes[1];
+            // The UDS pairing can add or drop idle units around the serial
+            // response. The checksums are unique, so recover from an exact
+            // candidate match even when the echoed command is shifted.
+            const matches = this.profiles.filter((each) => repliesContainChecksum(replies, each.romChecksum));
+            if (matches.length === 1) {
+                const [{ romChecksum }] = matches;
+                this.log(`3DS VC loader checksum 0x${romChecksum.toString(16).padStart(4, '0')} matched the raw reply stream`);
+                return romChecksum;
+            }
+            if (attempt === LOADER_ATTEMPTS) {
+                const hex = Array.from(replies, (byte) => byte.toString(16).padStart(2, '0')).join(' ');
+                this.log(`3DS VC loader checksum replies: ${hex}`);
+                throw new Error(`The 3DS VC loader did not return a ROM checksum (${replies.length} reply bytes).`);
+            }
+        }
     }
 
     /**
@@ -887,34 +925,50 @@ export class Gen1VcBattle {
         throw new Error(`The 3DS did not reach the Colosseum ACE loader after ${polls} idle polls. No VC overlay was installed.`);
     }
 
+    /** Sends one phase of the payload; resolves with the loader's replies to a write or a read. */
+    async _sendPhase(phase) {
+        const answered = phase.kind === 'write' || phase.kind === 'read';
+        if (phase.kind === 'write' || phase.clear === true || (phase.kind === 'read' && phase.clear !== false)) {
+            await this.vcLink.clearRawReplies();
+        }
+        await this._exchangeRaw(phase.bytes, {
+            graceMs: answered ? 0 : RAW_PHASE_SETTLE_MS,
+            waitMs: phase.untilFirstAction ? Infinity : RAW_CONSUME_TIMEOUT_MS,
+        });
+        return answered ? this._collectRawReplies() : null;
+    }
+
+    _arrived(phase, replies) {
+        if (phase.kind === 'write') return hasWriteStatus(replies, phase.checksum);
+        if (phase.kind !== 'read') return true;
+        const value = decodeVcRomRead(replies, phase.address, phase.expected.length);
+        return Boolean(value) && phase.expected.every((byte, index) => value[index] === byte);
+    }
+
     async _finishVcPayload(gameBoyParty, sharedRandomList, vcPlayer = 2) {
         if (!this.profile) throw new Error('The 3DS VC game was not identified.');
         this.log(`installing the ${this.profile.name} VC Player ${vcPlayer} payload (${this.profile.overlay.length} bytes)`);
         this.log(`3DS VC shared random list: ${Array.from(sharedRandomList, (byte) => byte.toString(16).padStart(2, '0')).join(' ')}`);
         const phases = buildVcProfilePhases(this.profile, gameBoyParty, sharedRandomList, vcPlayer);
         try {
-            for (const phase of phases) {
-                if (phase.kind === 'write' || phase.clear === true
-                    || (phase.kind === 'read' && phase.clear !== false)) {
-                    await this.vcLink.clearRawReplies();
-                }
-                await this._exchangeRaw(phase.bytes, {
-                    graceMs: phase.kind === 'write' || phase.kind === 'read' ? 0 : RAW_PHASE_SETTLE_MS,
-                });
-                if (phase.kind === 'read-command') {
-                    this.log('3DS VC loader: setup command settled; sending the read-back preamble');
-                } else if (phase.kind === 'write') {
-                    const replies = await this._collectRawReplies();
-                    if (!hasWriteStatus(replies, phase.checksum)) {
+            for (const [at, phase] of phases.entries()) {
+                if (phase.untilFirstAction) this._status('vc', 'In battle', 'Choose moves on the 3DS.', 'good');
+                let replies = await this._sendPhase(phase);
+                for (let attempt = 1; !this._arrived(phase, replies); attempt++) {
+                    if (attempt === LOADER_ATTEMPTS) {
+                        if (phase.kind === 'read') {
+                            throw new Error(`The 3DS VC loader did not resume after setup (${replies.length} reply bytes).`);
+                        }
                         const hex = Array.from(replies, (byte) => byte.toString(16).padStart(2, '0')).join(' ');
                         throw new Error(`The 3DS VC loader did not acknowledge ${phase.name} (${replies.length} reply bytes: ${hex}).`);
                     }
-                } else if (phase.kind === 'read') {
-                    const replies = await this._collectRawReplies();
-                    const value = decodeVcRomRead(replies, phase.address, phase.expected.length);
-                    if (!value || !phase.expected.every((byte, index) => value[index] === byte)) {
-                        throw new Error(`The 3DS VC loader did not resume after setup (${replies.length} reply bytes).`);
-                    }
+                    this.log(`3DS VC loader: ${phase.name} arrived damaged; sending it again`);
+                    if (phase.kind === 'read') await this._sendPhase(phases[at - 1]);
+                    else if (phase.bank !== null) await this._exchangeRaw(selectBankBytes(phase.bank));
+                    replies = await this._sendPhase(phase);
+                }
+                if (phase.kind === 'read-command') {
+                    this.log('3DS VC loader: setup command settled; sending the read-back preamble');
                 }
             }
             this.log('3DS VC payload installed; returning to the normal battle action sync');

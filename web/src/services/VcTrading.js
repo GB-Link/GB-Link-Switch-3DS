@@ -12,10 +12,10 @@
  * other's real party at the first table, as in any synchronous exchange: `swapSection` gives the other player our section for theirs.
  * A board without that look only works buffered, where a first pass does nothing but swap the parties.
  */
-import { VcGame } from './VcGame.js?v=149';
-import { PokemonNamesForGen } from './TextConversions.js?v=149';
-import { sleep } from './Timers.js?v=149';
-import { TradingProtocol } from './TradingProtocol.js?v=149';
+import { VcGame } from './VcGame.js?v=152';
+import { PokemonNamesForGen } from './TextConversions.js?v=152';
+import { sleep } from './Timers.js?v=152';
+import { TradingProtocol } from './TradingProtocol.js?v=152';
 
 const CANCEL = 0x0F;
 const ACCEPT = 0x02;
@@ -156,6 +156,10 @@ function useVcLink(session, link, gen, room, { game: entered = null, roomOpen = 
                 await game.send(0x00);
                 await game.frames(3);
             } else if (skip < 1) {
+                // Past this sync a game stays in step for a few seconds only: each 0.68 s without a unit counts as a byte of its first
+                // block. In the sync Gen 1 waits without a limit, so a wait for the other player belongs in front of it.
+                await this.beforeTable?.();
+                if (this.stopTrade) return false;
                 await game.syncNybble(high, 0);
             }
             // What the first block needs of the other player or the server may take any time
@@ -303,6 +307,17 @@ export function useVcForTrade(trading, link, gen, options = {}) {
         trading.getEarlyPeerData = function () {
             this.onStatus?.('Waiting for the other player…');
             return this.waitForMessage(this.MSG_FLL, Infinity);
+        };
+    }
+    if (trading.isLinkTrade && gen === 1) {
+        // What both players have to settle first (see beforeTable in useVcLink): the mode, and buffered the other player's party
+        trading.beforeTable = async function () {
+            if (this.bufferedOtherData) return;
+            this.onStatus?.('Walk to the trade table on the 3DS', 'active', 'The trade starts once the other player is ready.');
+            await this.negotiation?.catch(() => {});
+            if (!this.isBuffered || this.stopTrade || !link.readsAhead) return;
+            const party = await this.waitForMessage(this.MSG_FLL, Infinity);
+            if (party) this.ws.recvDict[this.MSG_FLL] ??= party;
         };
     }
 
@@ -536,6 +551,11 @@ export function useVcForBattle(battling, link, gen, { canBePlayer1 = false, pref
         battling.followsPeerMode = false;
     }
     battling.endBattle = async () => {};
+    // The 3DS has sat down: its table's sync has begun, and waits for ours
+    battling.seated = async () => {
+        await game.pause(WALK_MS);
+        await game.peek(high);
+    };
 
     // Both games' last values could have been the table's first sync (GSCBattling.hasBattleEnded): a game back at the table goes on at
     // once, Gen 2 to the table's second sync, Gen 1 to the blocks, where a battle's next turn waits for its player
