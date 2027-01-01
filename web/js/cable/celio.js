@@ -1,39 +1,50 @@
 // The Switch linked with another player over the Celio server: a Game Boy Advance on a
 // GB-Link, an emulator, or another Switch through this page. The page stands in for a Celio
 // client and its GB-Link adapter, and reports itself as one.
-// The server seats the players in the order they press Start. Seat 0's adapter leaves its
-// GBA to clock the link, the parent (player 0); the others clock theirs, children. So the
-// page plays:
+// A player takes the session's first free seat, so whoever makes it has seat 0. Seat 0's
+// adapter leaves its GBA to clock the link, the parent (player 0); the others clock theirs,
+// children. So the page plays:
 // - seat 0: the parent, as CableTranslator, with the Switch leading a group it joins;
 // - seat 1: the child, as ReverseTranslator, leading a group the Switch joins.
 // The page links two players; a session for more is left with a note.
 //
-// Celio protocol (Celio-Server 4_player session.ts, Celio-Client linkExchangeSession.ts and
-// the GB-Link firmware's online mode): a session is made for a number of players, and every
-// one of them hears partyReady once it is full. A client's link statuses go to the server
-// only, in order and acknowledged, and it answers with device commands: the seat and player
-// count (PlayerSettings), StartHandshake once every player's game is ready, and ConnectLink
-// for the children once seat 0 has linked. The game's link moves an eight-word command per
-// player each frame (a window); a client sends its own game's windows three to a packet of
-// 51 bytes, each window as [seat, eight words little-endian], skipping packets with no
-// command in them. Packets go as batches of { sequence, data }, numbered from 0 per client,
-// each sent again until acknowledged with up to 64 in flight; the server puts them in order
-// and relays them to every other player, numbered again for each, so they can arrive out of
-// order and twice. Commands and session events carry a uuid and come again until
-// acknowledged.
+// Celio protocol, version 1 (Celio-Server's README and session.ts, Celio-Client's
+// linkExchangeSession.ts and the GB-Link firmware's online mode): a client names the version
+// it speaks as it connects, and another one is turned away. A session is made for a number of
+// players; the answer to making or joining it holds the client's slot and every slot's state.
+// All hear partyReady once it is full, and playerStateChanged when a player's state changes
+// or a player leaves. A client's link statuses go to the server only, in order and
+// acknowledged, and it answers with device commands: the seat and player count
+// (PlayerSettings), StartHandshake once every player's game is ready, and ConnectLink for the
+// children once seat 0 has linked. The game's link moves an eight-word command per player
+// each frame (a window); a client sends its own game's windows three to a packet of 51 bytes,
+// each window as [seat, eight words little-endian], skipping packets with no command in them.
+// Packets go as batches of { sequence, data }, numbered from 0 per client, each sent again
+// until acknowledged with up to 64 in flight; the server puts them in order and relays them
+// to every other player, numbered again for each, so they can arrive out of order and twice.
+// Commands and session events carry a uuid and come again until acknowledged.
 
-import { SocketIo } from './socketio.js';
+import { SocketIo } from './socketio.js?v=153';
 import { CableTranslator, CMD_WORDS } from './translator.js';
 import { ReverseTranslator } from './reverse.js';
 import { RfuLeader } from './leader.js';
 import { GB_CHANNEL, GbFrameParser } from '../wire.js';
 import { FrameReader, RFU, clientFrame, command, toGbFrames } from '../trade/adapter.js';
 
-// The server with the 2-4 player Celio protocol.
-export const CELIO_SERVER = 'wss://celio-server.up.railway.app';
+// Celio's servers, as its own page has them. Each gives out Session Ids from its own range,
+// so an id tells which server its session is on.
+export const CELIO_SERVERS = [
+    { url: 'wss://celio-server-us-staging.up.railway.app', from: 0, to: 4999 },
+    { url: 'wss://celio-server-asia-staging.up.railway.app', from: 5000, to: 9999 },
+];
+const PROTOCOL_VERSION = 1;
 
 const STATUS = { AWAIT_PLAYER_SETTINGS: 0xff02, HANDSHAKE_RECEIVED: 0xff03, LINK_CONNECTED: 0xff05, LINK_RECONNECTING: 0xff06, LINK_CLOSED: 0xff07 };
 const COMMAND = { PLAYER_SETTINGS: 0x10, START_HANDSHAKE: 0x12, CONNECT_LINK: 0x13 };
+// A slot's state: these, and in between what a player in it is doing. A player is
+// Disconnected after leaving, and after reporting the link closed.
+const SLOT = { NONE: 0, FREE: 1, DISCONNECTED: 7 };
+const taken = (state) => state > SLOT.FREE && state < SLOT.DISCONNECTED;
 const PLAYERS = 2;
 
 // One window per GBA frame, as a parent GBA clocks the link.
@@ -43,17 +54,50 @@ const BLOCK_BYTES = 1 + CMD_WORDS * 2;
 const PACKET_BYTES = WINDOWS_PER_PACKET * BLOCK_BYTES;
 const AHEAD = WINDOWS_PER_PACKET;   // windows produced ahead of the clock
 const REOPEN_MS = 400;              // the adapter's pause before a new section
+// From StartHandshake until seat 0 reports its link, as Celio-Client does for a Switch. The
+// report has the children's adapters connect, and one still on the step before, which it
+// looks at every 50 ms, would miss it and never link.
+const PARENT_LINK_MS = 1000;
+// The server drops a sessionLeft that comes together with the disconnect, and keeps the
+// player in the session for another 5 s.
+const LEAVE_MS = 200;
 const FRAME_MS = 1000 / 59.7275;
 const DATA_IN_FLIGHT = 64;
 // An adapter shows a GBA these statuses as the end of a section when they lead a command.
 const CLOSING_STATUSES = new Set([0xff02, 0xff06, 0xff07]);
 
 const uuid = () => crypto.randomUUID();
+const tooMany = (count) => `This session is for ${count} players. The Switch plays in two-player sessions.`;
 const isCloseKey = (words) => words[0] === 0xcafe && (words[1] & 0xff) === 0x17;
 
+// The server with the shortest round trip, the first if none answers.
+async function nearest(servers) {
+    if (servers.length === 1) return servers[0];
+    const times = await Promise.all(servers.map(({ url }) => roundTrip(url)));
+    return servers[times.indexOf(Math.min(...times))];
+}
+
+// The shortest of a few pings, Infinity without an answer. A first one opens the connection,
+// which takes time of its own.
+async function roundTrip(server) {
+    const url = `${server.replace(/^ws/, 'http').replace(/\/+$/, '')}/ping`;
+    const ping = async (timeoutMs) => {
+        const start = performance.now();
+        const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(timeoutMs) });
+        if (!response.ok) throw new Error(`${url} answered ${response.status}`);
+        return performance.now() - start;
+    };
+    let shortest = Infinity;
+    try { await ping(2000); } catch { return shortest; }
+    for (let i = 0; i < 4; i++) {
+        try { shortest = Math.min(shortest, await ping(1000)); } catch { /* the others decide */ }
+    }
+    return shortest;
+}
+
 // The cable side over Celio. onRole(seat) is called once the server has seated the page,
-// and returns the game side: { gameCommand, nextCommand, reset, ready }. onRefused(reason)
-// tells of a session the page cannot play: 'players' (with the count) or 'old-server'.
+// and returns the game side: { gameCommand, nextCommand, reset, ready }. onRefused(count)
+// tells of a session for more players than the page can play with.
 export class CelioLink {
     constructor(socket, { onRole, onRefused = () => {}, log = () => {} }) {
         this.socket = socket;
@@ -66,7 +110,9 @@ export class CelioLink {
         this.partner = false;
         this.connected = false;       // a section is up
         this.waiting = false;         // told the server our GBA is ready, awaiting the others
-        this.handshake = false;       // a child: the handshake started, awaiting seat 0's link
+        this.handshake = false;       // the handshake started: a child awaits seat 0's link
+        this.linkAt = 0;              // and seat 0 links at this time
+        this.started = false;         // a handshake has started: who leaves now ends the session
         this.closed = false;          // the link ended for good (EXIT_ROOM)
         this.readyAfter = 0;
         this.sequence = 0;
@@ -157,9 +203,7 @@ export class CelioLink {
             case COMMAND.PLAYER_SETTINGS: {
                 if (this.seat !== null) break;
                 const count = packet.args?.playerCount, seat = packet.args?.playerIndex;
-                // The two-player server's SetModeMaster has the same number and no seat.
-                if (!Number.isInteger(count) || !Number.isInteger(seat)) { this.onRefused('old-server'); break; }
-                if (count !== PLAYERS || seat < 0 || seat >= count) { this.onRefused('players', count); break; }
+                if (count !== PLAYERS || !(seat >= 0 && seat < count)) { this.onRefused(count); break; }
                 this.seat = seat;
                 this.game = this.onRole(seat);
                 this.maybeReady();
@@ -172,9 +216,9 @@ export class CelioLink {
                 this.sentClose = this.gotClose = this.exitSeen = false;
                 this.windows = [];
                 this.cafeStreak = 0;
-                // Seat 0's game links at once; a child's once seat 0 has (ConnectLink).
-                if (this.seat === 0) this.up();
-                else this.handshake = true;
+                // Seat 0's game links after PARENT_LINK_MS; a child's once seat 0 has (ConnectLink).
+                this.started = this.handshake = true;
+                this.linkAt = performance.now() + PARENT_LINK_MS;
                 break;
             case COMMAND.CONNECT_LINK:
                 if (this.seat === 0 || !this.handshake) break;
@@ -222,6 +266,10 @@ export class CelioLink {
     }
 
     pump() {
+        if (this.handshake && this.seat === 0 && performance.now() >= this.linkAt) {
+            this.handshake = false;
+            this.up();
+        }
         if (!this.connected) { this.maybeReady(); return; }
         const due = Math.floor((performance.now() - this.since) / WINDOW_MS) + AHEAD;
         while (this.made < due) {
@@ -276,15 +324,17 @@ export class CelioLink {
 // room and the translator for the role the server chose. As the child the page leads a group
 // for the room the Switch goes to, chosen once that role is known (chooseRoom).
 export class CelioSession extends EventTarget {
-    constructor(esp, { server = CELIO_SERVER, bypassNationally = false } = {}) {
+    constructor(esp, { servers = CELIO_SERVERS, bypassNationally = false } = {}) {
         super();
         this.esp = esp;
-        this.server = server;
+        this.servers = servers;
         this.bypassNationally = bypassNationally;
         this.activity = null;             // the room of the page's group: 4 trade, 1 single, 2 double
         this.socket = null;
         this.sessionId = null;
+        this.slot = null;             // this page's place in the session
         this.partner = false;
+        this.leaving = false;         // told the server that this page leaves
         this.running = false;
         this.role = null;             // 'parent' (the Switch leads) | 'child' (the page leads)
         this.translator = null;
@@ -311,10 +361,10 @@ export class CelioSession extends EventTarget {
     log(message) { this.dispatchEvent(new CustomEvent('log', { detail: message })); }
     changed() { this.dispatchEvent(new Event('change')); }
     fail(error) { this.dispatchEvent(new CustomEvent('failed', { detail: error })); }
-    notice(text, tone = 'warn') { this.dispatchEvent(new CustomEvent('notice', { detail: { text, tone } })); }
+    notice(text, tone = 'warn') { if (!this.ended) this.dispatchEvent(new CustomEvent('notice', { detail: { text, tone } })); }
 
-    async open() {
-        const socket = this.socket = new SocketIo(this.server, { clientId: uuid() });
+    async open(server) {
+        const socket = this.socket = new SocketIo(server.url, { clientId: uuid(), protocolVersion: PROTOCOL_VERSION });
         // Session events come again until acknowledged: each acted on once, by uuid.
         const seen = new Set();
         const once = (handler) => (event) => {
@@ -322,46 +372,64 @@ export class CelioSession extends EventTarget {
                 if (seen.has(event.uuid)) return;
                 seen.add(event.uuid);
             }
-            handler();
+            handler(event);
         };
         // partyReady can come before the answer to the join that filled the session.
-        socket.on('partyReady', once(() => { this.partner = true; this.link?.setPartner(true); this.changed(); }));
-        socket.on('partyNotReady', once(() => { this.partner = false; this.link?.setPartner(false); this.notice('The other player left the session.'); this.changed(); }));
+        socket.on('partyReady', once(() => this.setPartner(true)));
+        socket.on('playerStateChanged', once(({ slot, state }) => {
+            // Once the link has started, whoever leaves ends the session, and a player whose
+            // link closed shows as disconnected too: sessionClose tells of both.
+            if (this.slot === null || slot === this.slot || this.link?.started) return;
+            this.setPartner(taken(state));
+        }));
         socket.on('sessionClose', once(() => { this.notice('The session has ended.', ''); this.end(); }));
-        // Only the two-player server sends this.
-        socket.on('partnerJoined', once(() => this.refuse('old-server')));
         socket.addEventListener('disconnect', () => { this.notice('Lost the connection to the Celio server.', 'bad'); this.end(); });
-        await socket.connect();
+        try {
+            await socket.connect();
+        } catch (error) {
+            if (error.code !== 'INCOMPATIBLE_PROTOCOL_VERSION') throw error;
+            throw new Error('This page is out of date for the Celio server. Reload it; if that does not help, the page needs an update.');
+        }
     }
 
-    async create() { return this.enter('sessionCreate', PLAYERS); }
+    setPartner(present) {
+        if (present === this.partner) return;
+        this.partner = present;
+        this.link?.setPartner(present);
+        this.notice(present ? '' : 'The other player left the session.');
+        this.changed();
+    }
+
+    // A new session goes on the nearest server.
+    async create() { return this.enter(await nearest(this.servers), 'sessionCreate', PLAYERS); }
 
     async join(id) {
         if (!/^\d{4}$/.test(id)) throw new Error('A Session Id is four digits.');
-        return this.enter('sessionJoin', id);
+        const server = this.servers.find(({ from, to }) => Number(id) >= from && Number(id) <= to);
+        if (!server) throw new Error('There is no session with this id.');
+        return this.enter(server, 'sessionJoin', id);
     }
 
-    async enter(event, arg) {
-        if (!this.socket?.connected) await this.open();
+    async enter(server, event, arg) {
+        await this.open(server);
         const [result] = await this.socket.request(event, arg);
-        if (result?.variant !== 'Ok') throw new Error(result?.error ?? 'The Server refused');
-        // A two-player session is full once the second player is in.
-        if (event === 'sessionJoin' && !result.value.full) {
-            try { this.socket.emit('sessionLeft'); } catch {}
-            throw new Error('This session is for more than two players. The Switch plays in two-player sessions.');
+        if (result?.variant !== 'Ok' || !result.value?.currentStates) throw new Error(result?.error ?? 'The Server refused');
+        const { id, slot, currentStates } = result.value;
+        const size = currentStates.filter((state) => state !== SLOT.NONE).length;
+        if (size !== PLAYERS) {
+            this.sayLeft();
+            throw new Error(tooMany(size));
         }
-        this.sessionId = result.value.id;
-        this.partner = this.partner || Boolean(result.value.full);
+        this.sessionId = id;
+        this.slot = slot;
+        this.partner = this.partner || currentStates.some((state, i) => i !== slot && taken(state));
         this.changed();
         return this.sessionId;
     }
 
     // A session this page cannot play: said, and left.
-    refuse(reason, count) {
-        const text = reason === 'players'
-            ? `This session is for ${count} players. The Switch plays in two-player sessions.`
-            : 'This Celio server speaks the earlier two-player protocol. Choose one with the 2–4 player protocol under Options.';
-        this.notice(text, 'bad');
+    refuse(count) {
+        this.notice(tooMany(count), 'bad');
         this.leave();
     }
 
@@ -381,7 +449,7 @@ export class CelioSession extends EventTarget {
         };
         this.link = new CelioLink(this.socket, {
             onRole: (seat) => this.setRole(seat !== 0),
-            onRefused: (reason, count) => this.refuse(reason, count),
+            onRefused: (count) => this.refuse(count),
             log: (message) => this.log(message),
         });
         this.link.onState = () => this.changed();
@@ -483,9 +551,14 @@ export class CelioSession extends EventTarget {
         try { if (this.esp.attached) await this.esp.setAdapterPort('uart'); } catch {}
     }
 
+    sayLeft() {
+        this.leaving = true;
+        try { this.socket?.emit('sessionLeft'); } catch {}
+    }
+
     // Leaves the session; after the link has started this ends it for both.
     async leave() {
-        try { this.socket?.emit('sessionLeft'); } catch {}
+        this.sayLeft();
         await this.end();
     }
 
@@ -493,7 +566,9 @@ export class CelioSession extends EventTarget {
         if (this.ended) return;
         this.ended = true;
         await this.stop();
-        this.socket?.close();
+        const socket = this.socket;
+        if (this.leaving) setTimeout(() => socket?.close(), LEAVE_MS);
+        else socket?.close();
         this.sessionId = null;
         this.partner = false;
         this.dispatchEvent(new Event('ended'));

@@ -6,15 +6,15 @@
 // buffered, after the other player's party.
 
 import { readFileSync } from 'node:fs';
-import { VcConnection } from '../src/services/VcConnection.js?v=152';
-import { GSCBattling } from '../src/services/GSCBattling.js?v=152';
-import { RBYBattling } from '../src/services/RBYBattling.js?v=152';
-import { RBYTrading } from '../src/services/RBYTrading.js?v=152';
-import { WebSocketClient } from '../src/services/WebSocketClient.js?v=152';
-import { VcGame } from '../src/services/VcGame.js?v=152';
-import { useVcForBattle, useVcForTrade } from '../src/services/VcTrading.js?v=152';
+import { VcConnection } from '../src/services/VcConnection.js?v=153';
+import { GSCBattling } from '../src/services/GSCBattling.js?v=153';
+import { RBYBattling } from '../src/services/RBYBattling.js?v=153';
+import { RBYTrading } from '../src/services/RBYTrading.js?v=153';
+import { WebSocketClient } from '../src/services/WebSocketClient.js?v=153';
+import { VcGame } from '../src/services/VcGame.js?v=153';
+import { useVcForBattle, useVcForTrade } from '../src/services/VcTrading.js?v=153';
 import { joinRoom } from '../js/vc/room.js';
-import { PHASE } from '../src/services/VcWire.js?v=152';
+import { PHASE } from '../src/services/VcWire.js?v=153';
 
 const FD = 0xFD;
 const FE = 0xFE;

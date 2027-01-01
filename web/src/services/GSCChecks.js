@@ -8,8 +8,8 @@
  * Call `await GSCChecks.load()` (or `await checks.load()`) once; after that
  * new instances are ready as soon as they are constructed.
  */
-import { GSCUtils, GSCUtilsLoaders, GSCUtilsMisc, pyIndex, pyLen, pySlice } from './GSCUtils.js?v=152';
-import { PokemonNamesForGen, PokemonTextConversions, PokemonBadWordsFilter } from './TextConversions.js?v=152';
+import { GSCUtils, GSCUtilsLoaders, GSCUtilsMisc, pyIndex, pyLen, pySlice } from './GSCUtils.js?v=153';
+import { PokemonNamesForGen, PokemonTextConversions, PokemonBadWordsFilter } from './TextConversions.js?v=153';
 
 const DATA_FILES = {
     badIdsItems: 'bad_ids_items.bin',

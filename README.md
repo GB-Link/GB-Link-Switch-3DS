@@ -236,8 +236,8 @@ linked at the Cable Club. Keep the tab open while you play.
 Pick *Online with Celio* at the top of the page. Create a session and send its Session Id
 to a Celio user, or join theirs; Game Boy Advance and emulator players connect at
 <https://celiolink.net/>, another Switch player uses this page. Press
-*Start* once they have joined. Whoever presses *Start* first leads: if that is you, lead a
-group on the Switch; otherwise the page opens a group for the Switch to join and asks which
+*Start* once the other player is in. Whoever created the session leads: if that is you, lead
+a group on the Switch; otherwise the page opens a group for the Switch to join and asks which
 room the Switch goes to. The other player talks to their Cable Club attendant for the same
 room. Leaving the room on both consoles ends the session. Sessions are for two players.
 

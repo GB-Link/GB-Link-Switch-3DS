@@ -6,7 +6,7 @@
  */
 
 // The board takes a game's generation from its title (the cartridge header's): any Gen 1 or Gen 2 Virtual Console game links
-import { PHASE, RAW_MODE, RAW_POLL } from './VcWire.js?v=152';
+import { PHASE, RAW_MODE, RAW_POLL } from './VcWire.js?v=153';
 
 const TITLES = { 1: 'POKEMON RED', 2: 'POKEMON_GLD' };
 

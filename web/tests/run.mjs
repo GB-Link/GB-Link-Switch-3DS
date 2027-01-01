@@ -25,6 +25,7 @@ import { testHeldBlock } from './held-block.mjs';
 import { testBattleTurns } from './battle-turns.mjs';
 import { testBattleParties } from './battle-parties.mjs';
 import { testVcRooms } from './vc-rooms.mjs';
+import { testCelioSession } from './celio-session.mjs';
 import { testVcEmulatorLink, testVcBoardStateRace } from './vc-emulator-link.mjs';
 
 const hex = (bytes) => Buffer.from(bytes).toString('hex');
@@ -361,6 +362,7 @@ await Promise.all([testTableWait(check), testSyncTail(check), testLaterTables(ch
 await testBattleTurns(check);
 await testBattleRoles(check);
 testVcRooms(check);
+await testCelioSession(check);
 await testGen1VcBattle(check);
 await testGen1OnlineBattle(check);
 await testBattleParties(check);

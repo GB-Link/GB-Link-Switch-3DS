@@ -35,7 +35,7 @@ export class SocketIo extends EventTarget {
                     resolve();
                     return;
                 }
-                if (text.startsWith('44')) { clearTimeout(timer); reject(new Error(connectError(text))); return; }
+                if (text.startsWith('44')) { clearTimeout(timer); reject(connectError(text)); return; }
                 if (text.startsWith('41')) { this.drop(); return; }
                 if (text.startsWith('42')) this.onEvent(text.slice(2));
                 else if (text.startsWith('43')) this.onAck(text.slice(2));
@@ -117,6 +117,9 @@ export class SocketIo extends EventTarget {
     }
 }
 
+// Why the server turned the connection away, with its code if it gave one.
 function connectError(text) {
-    try { return JSON.parse(text.slice(2)).message ?? 'Could not connect to Server'; } catch { return 'Could not connect to Server'; }
+    let answer = null;
+    try { answer = JSON.parse(text.slice(2)); } catch {}
+    return Object.assign(new Error(answer?.message ?? 'Could not connect to Server'), { code: answer?.data?.code });
 }

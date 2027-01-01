@@ -15,7 +15,7 @@ import { GameStore } from './emu/store.js';
 import { describeRom, identifyRom } from './emu/roms.js';
 import { EmulatedAdapter } from './emu/wireless.js';
 import { EmulatedCable, PACKET_MS } from './emu/cable.js';
-import { CELIO_SERVER, CelioSession } from './cable/celio.js';
+import { CELIO_SERVERS, CelioSession } from './cable/celio.js?v=153';
 import { parseProdKeys } from './keys.js';
 import { loadManifest, fetchBytes } from './manifest.js';
 import { fromHex, toHex } from './trade/bytes.js';
@@ -24,10 +24,10 @@ import { parse as parsePk3 } from './trade/pk3.js';
 import { spriteUrl, spriteFallbackUrl } from './trade/sprites.js';
 import { CancelledError, TradeSession } from './trade/session.js';
 import { POOL_SERVER, PoolClient } from './trade/pool.js';
-import { VcBoard } from '../src/services/VcBoard.js?v=152';
-import { fetch3dsKey, find3dsKey, keyFilesFromDrop } from '../src/services/VcKeyFile.js?v=152';
-import { createVcSide } from './vc/side.js?v=152';
-import { drawPlaySteps } from './play-steps.js?v=152';
+import { VcBoard } from '../src/services/VcBoard.js?v=153';
+import { fetch3dsKey, find3dsKey, keyFilesFromDrop } from '../src/services/VcKeyFile.js?v=153';
+import { createVcSide } from './vc/side.js?v=153';
+import { drawPlaySteps } from './play-steps.js?v=153';
 
 const $ = (id) => document.getElementById(id);
 
@@ -141,7 +141,7 @@ const state = {
     emuNote: null,          // { text, tone }
     celio: null,            // CelioSession: in a Celio session, linking once started
     celioNote: null,        // { text, tone }
-    celioServer: CELIO_SERVER,
+    celioServer: '',        // a server of the user's own; empty for Celio's
     gift: null,             // GiftDistribution while the page's Mystery Gift group is open
     giftEvent: null,        // id of the chosen event
     giftFile: null,         // the event of a .wc3 opened on the page
@@ -1829,9 +1829,11 @@ function setBypass(value) {
 
 const CELIO_STORE = 'gblink-switch-celio-server';
 
-function celioServer() {
-    const address = state.celioServer.trim();
-    return /^wss?:\/\/\S+$/.test(address) ? address : null;
+// Celio's servers, or the user's own for every Session Id; null for an address that is none.
+function celioServers() {
+    const url = state.celioServer.trim();
+    if (!url) return CELIO_SERVERS;
+    return /^wss?:\/\/\S+$/.test(url) ? [{ url, from: 0, to: 9999 }] : null;
 }
 
 // Why the board cannot play over Celio yet, or null. Sessions are only created or joined
@@ -1862,11 +1864,11 @@ function celioNote(text, tone = '') {
 
 async function celioEnter(join) {
     if (state.celio || celioBoardBlocker()) return;
-    const server = celioServer();
-    if (!server) { celioNote('The Celio server’s address has to start with wss:// or ws://.', 'bad'); return; }
+    const servers = celioServers();
+    if (!servers) { celioNote('The Celio server’s address has to start with wss:// or ws://.', 'bad'); return; }
     const code = $('celio-code').value.trim();
     if (join && !code) return;
-    const session = new CelioSession(state.esp, { server, bypassNationally: state.bypassNationally });
+    const session = new CelioSession(state.esp, { servers, bypassNationally: state.bypassNationally });
     session.addEventListener('change', () => { if (state.celio === session) renderCelio(); });
     session.addEventListener('notice', (event) => { if (state.celio === session || !state.celio) celioNote(event.detail.text, event.detail.tone); });
     session.addEventListener('log', (event) => log('celio', event.detail));
@@ -1932,7 +1934,7 @@ const ROOM_OF_LINK_TYPE = { 0x1133: 4, 0x2233: 1, 0x2244: 2 };
 // once the other side is ready; as the child the page opens a group the Switch joins, and the
 // two exchange players once the other side's is in.
 function celioView(session, status) {
-    if (!session.role) return { headline: 'Waiting for the Celio server…', hint: 'Whoever presses Start first leads.', tone: '' };
+    if (!session.role) return { headline: 'Waiting for the Celio server…', hint: 'Whoever created the session leads.', tone: '' };
     if (session.leading) return celioLeadView(session, status);
     if (session.linked) return { headline: 'Linked with the other player.', hint: 'Leaving the room on both consoles ends the session.', tone: 'good' };
     if (!status || status.state === 'scan') return { headline: 'Your Switch leads. Looking for its group…', hint: 'On the Switch: upstairs in a Pokémon Center, the Direct Corner, then the Trade Center or the Colosseum. Become the group leader.', tone: '' };
@@ -1988,7 +1990,7 @@ function renderCelio() {
     $('celio-bypass-warning').hidden = !state.bypassNationally;
     if (document.activeElement !== $('celio-server')) $('celio-server').value = state.celioServer;
     $('celio-server').disabled = Boolean(session);
-    $('celio-server-reset').hidden = state.celioServer === CELIO_SERVER;
+    $('celio-server-reset').hidden = !state.celioServer;
 }
 
 // ---------------------------------------------------------------- Mystery Gift
@@ -3104,11 +3106,11 @@ function wireUp() {
         catch { celioNote('Copy it by hand: the browser did not allow copying.', 'warn'); }
     });
     $('celio-server').addEventListener('change', (event) => {
-        state.celioServer = event.target.value.trim() || CELIO_SERVER;
-        remember(CELIO_STORE, state.celioServer === CELIO_SERVER ? null : state.celioServer);
+        state.celioServer = event.target.value.trim();
+        remember(CELIO_STORE, state.celioServer || null);
         renderCelio();
     });
-    $('celio-server-reset').addEventListener('click', () => { state.celioServer = CELIO_SERVER; remember(CELIO_STORE, null); renderCelio(); });
+    $('celio-server-reset').addEventListener('click', () => { state.celioServer = ''; remember(CELIO_STORE, null); renderCelio(); });
     $('gift-event').addEventListener('change', (event) => chooseGiftEvent(event.target.value));
     $('gift-file').addEventListener('change', (event) => {
         onGiftFile(event.target.files[0]);
@@ -3209,7 +3211,7 @@ async function start() {
     state.game = remembered(GAME_STORE) === 'cable' ? 'cable' : 'wireless';
     state.way = remembered(WAY_STORE) === 'alone' ? 'alone' : 'page';
     state.standalone = remembered(STANDALONE_STORE) === 'board' ? 'board' : 'gblink';
-    state.celioServer = remembered(CELIO_STORE) ?? CELIO_SERVER;
+    state.celioServer = remembered(CELIO_STORE) ?? '';
     state.giftEvent = remembered(GIFT_STORE);
     state.poolServer = remembered(SERVER_STORE) || POOL_SERVER;
     state.emuKept = await gameStore.list();

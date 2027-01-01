@@ -1,8 +1,8 @@
 /**
  * RBYChecks - Sanity checks and cleaning of received Gen 1 trading data.
  */
-import { GSCChecks } from './GSCChecks.js?v=152';
-import { RBYUtils } from './RBYUtils.js?v=152';
+import { GSCChecks } from './GSCChecks.js?v=153';
+import { RBYUtils } from './RBYUtils.js?v=153';
 
 export class RBYChecks extends GSCChecks {
     static BASE_FOLDER = '/data/rby/';

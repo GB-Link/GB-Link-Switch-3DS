@@ -7,7 +7,7 @@
  * once the transfer before has finished, so every byte goes out one transfer after it was set.
  */
 
-import { sleep, setTimer, clearTimer } from './Timers.js?v=152';
+import { sleep, setTimer, clearTimer } from './Timers.js?v=153';
 
 const FRAME_MS = 1000 * 70224 / 4194304;
 // After its blocks a game draws the trade screen or starts the battle before it syncs again; the board takes such a pause for the

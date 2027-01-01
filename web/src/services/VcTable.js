@@ -7,7 +7,7 @@
  * whichever of the two is Player 1: the Game Boy's block is exchanged in one piece either way, and both games wait between blocks as
  * long as it takes. Everything else of the trade or battle stays the protocols' own, in their synchronous mode.
  */
-import { sleep } from './Timers.js?v=152';
+import { sleep } from './Timers.js?v=153';
 
 const POLL_MS = 10;
 // A Game Boy whose clock this end drives is kept going meanwhile, as in a synchronous exchange (synchSynchSection)

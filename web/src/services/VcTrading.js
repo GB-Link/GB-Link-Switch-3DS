@@ -12,10 +12,10 @@
  * other's real party at the first table, as in any synchronous exchange: `swapSection` gives the other player our section for theirs.
  * A board without that look only works buffered, where a first pass does nothing but swap the parties.
  */
-import { VcGame } from './VcGame.js?v=152';
-import { PokemonNamesForGen } from './TextConversions.js?v=152';
-import { sleep } from './Timers.js?v=152';
-import { TradingProtocol } from './TradingProtocol.js?v=152';
+import { VcGame } from './VcGame.js?v=153';
+import { PokemonNamesForGen } from './TextConversions.js?v=153';
+import { sleep } from './Timers.js?v=153';
+import { TradingProtocol } from './TradingProtocol.js?v=153';
 
 const CANCEL = 0x0F;
 const ACCEPT = 0x02;

@@ -1,6 +1,6 @@
-import { GSCPokemonInfo } from './GSCPokemonInfo.js?v=152';
-import { GSCChecks } from './GSCChecks.js?v=152';
-import { PokemonNamesForGen, PokemonTextConversions } from './TextConversions.js?v=152';
+import { GSCPokemonInfo } from './GSCPokemonInfo.js?v=153';
+import { GSCChecks } from './GSCChecks.js?v=153';
+import { PokemonNamesForGen, PokemonTextConversions } from './TextConversions.js?v=153';
 
 // Python list indexing: negative indexes count from the end, anything else
 // out of range throws.

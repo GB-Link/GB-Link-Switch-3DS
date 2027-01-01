@@ -3,13 +3,13 @@
 // src/services/VcBoard.js), and the Pokémon page's trade, battle and emulator code (copied under src/,
 // tools/sync-pokemon-web.sh) does the rest, with that page's servers or, for the Game Boy, a room in this page (room.js).
 
-import { SettingsManager } from '../../src/services/SettingsManager.js?v=152';
-import { setTimer, clearTimer } from '../../src/services/Timers.js?v=152';
-import { ROOM } from '../../src/services/VcWire.js?v=152';
+import { SettingsManager } from '../../src/services/SettingsManager.js?v=153';
+import { setTimer, clearTimer } from '../../src/services/Timers.js?v=153';
+import { ROOM } from '../../src/services/VcWire.js?v=153';
 import { GbLinkTradeConnection } from './gblink-connection.js';
 import { joinRoom } from './room.js';
-import { drawPlaySteps } from '../play-steps.js?v=152';
-import { RETAIL_BYTE, colosseumTitle, isKoreanTimeCapsule, languageFamily, roomFamily, roomKind } from './room-ids.js?v=152';
+import { drawPlaySteps } from '../play-steps.js?v=153';
+import { RETAIL_BYTE, colosseumTitle, isKoreanTimeCapsule, languageFamily, roomFamily, roomKind } from './room-ids.js?v=153';
 
 const GAMES = { 1: 'Red, Blue or Yellow', 2: 'Gold, Silver or Crystal' };
 const ROOMS = { link: 'Trade Center', trade: 'Trade Center', battle: 'Colosseum' };
@@ -32,18 +32,18 @@ const LANGUAGE_NAMES = { 1: 'Japanese', 2: 'English', 3: 'French', 4: 'Italian',
 const TONES = { success: 'good', error: 'bad', warning: 'warn', active: '' };
 
 export const loadTrade = () => Promise.all([
-    import('../../src/services/WebSocketClient.js?v=152'),
-    import('../../src/services/TradingProtocol.js?v=152'),
-    import('../../src/services/RBYTrading.js?v=152'),
-    import('../../src/services/GSCTrading.js?v=152'),
-    import('../../src/services/GSCTradingKOR.js?v=152'),
-    import('../../src/services/RBYBattling.js?v=152'),
-    import('../../src/services/GSCBattling.js?v=152'),
-    import('../../src/services/VcConnection.js?v=152'),
-    import('../../src/services/VcTrading.js?v=152'),
-    import('../../src/services/RBYCableClub.js?v=152'),
-    import('./cable-club.js?v=152'),
-    import('../../src/services/VcTable.js?v=152'),
+    import('../../src/services/WebSocketClient.js?v=153'),
+    import('../../src/services/TradingProtocol.js?v=153'),
+    import('../../src/services/RBYTrading.js?v=153'),
+    import('../../src/services/GSCTrading.js?v=153'),
+    import('../../src/services/GSCTradingKOR.js?v=153'),
+    import('../../src/services/RBYBattling.js?v=153'),
+    import('../../src/services/GSCBattling.js?v=153'),
+    import('../../src/services/VcConnection.js?v=153'),
+    import('../../src/services/VcTrading.js?v=153'),
+    import('../../src/services/RBYCableClub.js?v=153'),
+    import('./cable-club.js?v=153'),
+    import('../../src/services/VcTable.js?v=153'),
 ]).then(([ws, protocol, rbyTrade, gscTrade, gscTradeKor, rbyBattle, gscBattle, connection, vcTrading, rbyCableClub, cableClub, table]) => ({
     WebSocketClient: ws.WebSocketClient,
     TradingProtocol: protocol.TradingProtocol,
@@ -64,12 +64,12 @@ export const loadTrade = () => Promise.all([
 
 let emulatorModules = null;
 const loadEmulator = async () => (emulatorModules ??= await Promise.all([
-    import('../../src/emulator/GameBoyEmulator.js?v=152'),
-    import('../../src/emulator/EmulatorInput.js?v=152'),
-    import('../../src/emulator/GameStore.js?v=152'),
-    import('../../src/emulator/GameClock.js?v=152'),
-    import('../../src/emulator/RomInfo.js?v=152'),
-    import('../../src/services/VcEmulatorLink.js?v=152'),
+    import('../../src/emulator/GameBoyEmulator.js?v=153'),
+    import('../../src/emulator/EmulatorInput.js?v=153'),
+    import('../../src/emulator/GameStore.js?v=153'),
+    import('../../src/emulator/GameClock.js?v=153'),
+    import('../../src/emulator/RomInfo.js?v=153'),
+    import('../../src/services/VcEmulatorLink.js?v=153'),
 ]).then(([core, input, store, clock, info, link]) => ({
     GameBoyEmulator: core.GameBoyEmulator,
     EmulatorInput: input.EmulatorInput,
@@ -476,7 +476,7 @@ export function createVcSide(host) {
     // Red, Blue and Yellow on the 3DS take their battle's random numbers from the 3DS itself, which no other game can follow. The
     // battle code goes in at the table (Gen1VcBattle.js), so that the 3DS uses the list both games share.
     async function prepareGen1Battle(run, protocol, commId, log) {
-        const { Gen1VcBattle, supportsGen1VcBattle } = await import('../../src/services/Gen1VcBattle.js?v=152');
+        const { Gen1VcBattle, supportsGen1VcBattle } = await import('../../src/services/Gen1VcBattle.js?v=153');
         if (!supportsGen1VcBattle(commId)) throw new Error('This page has no battle code for the 3DS’s game.');
         const battle = new Gen1VcBattle({
             vcLink: run.connection,
@@ -607,7 +607,7 @@ export function createVcSide(host) {
                         if (!hostedByBoard && !adapter.passive) {
                             throw new Error('A 3DS-hosted Gen 1 battle needs the Game Boy as Player 1, with GB-Link firmware 3.0 or newer for passive link mode.');
                         }
-                        gen1VcModule = await import('../../src/services/Gen1VcBattle.js?v=152');
+                        gen1VcModule = await import('../../src/services/Gen1VcBattle.js?v=153');
                         vcBattleSupported = gen1VcModule.supportsGen1VcBattle(room.commId);
                         if (!vcBattleSupported) {
                             if (!adapter.passive) {
@@ -671,7 +671,7 @@ export function createVcSide(host) {
                         vcBattle.attach();
                         run.vcBattle = vcBattle;
                     } else {
-                        const { Gen1CartBattle } = await import('../../src/services/Gen1CartBattle.js?v=152');
+                        const { Gen1CartBattle } = await import('../../src/services/Gen1CartBattle.js?v=153');
                         const cartBattle = new Gen1CartBattle({
                             gbLink,
                             seed,

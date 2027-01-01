@@ -3,11 +3,11 @@
 // After a trade both games sit down again, and the other player's party is here already. The 3DS's block takes a while to come over the
 // air: ours goes out once the whole of it is in, as at the first table, and the 3DS's comes out in place.
 
-import { VcConnection } from '../src/services/VcConnection.js?v=152';
-import { GSCTrading } from '../src/services/GSCTrading.js?v=152';
-import { RBYTrading } from '../src/services/RBYTrading.js?v=152';
-import { useVcForTrade } from '../src/services/VcTrading.js?v=152';
-import { PHASE } from '../src/services/VcWire.js?v=152';
+import { VcConnection } from '../src/services/VcConnection.js?v=153';
+import { GSCTrading } from '../src/services/GSCTrading.js?v=153';
+import { RBYTrading } from '../src/services/RBYTrading.js?v=153';
+import { useVcForTrade } from '../src/services/VcTrading.js?v=153';
+import { PHASE } from '../src/services/VcWire.js?v=153';
 
 const FD = 0xFD;
 const FE = 0xFE;

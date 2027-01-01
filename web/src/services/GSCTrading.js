@@ -1,10 +1,10 @@
 
-import { TradingProtocol } from './TradingProtocol.js?v=152';
-import { GSCUtils } from './GSCUtils.js?v=152';
-import { GSCChecks } from './GSCChecks.js?v=152';
-import { GSCJPMailConverter } from './GSCJPMailConverter.js?v=152';
-import { GSCTradingData } from './GSCTradingDataUtils.js?v=152';
-import { setTimer, clearTimer } from './Timers.js?v=152';
+import { TradingProtocol } from './TradingProtocol.js?v=153';
+import { GSCUtils } from './GSCUtils.js?v=153';
+import { GSCChecks } from './GSCChecks.js?v=153';
+import { GSCJPMailConverter } from './GSCJPMailConverter.js?v=153';
+import { GSCTradingData } from './GSCTradingDataUtils.js?v=153';
+import { setTimer, clearTimer } from './Timers.js?v=153';
 
 export class GSCTrading extends TradingProtocol {
     static JAPANESE_LANGUAGE = 1;
