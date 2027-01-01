@@ -1,10 +1,11 @@
 # Web client
 
-The page at <https://switch.gblink.io>. It installs the firmware on both boards, stores
-the Switch keys on the ESP32, and then either carries the link between the boards, plays
-a game in its own emulator, trades with the Switch by itself, or sends it Mystery Gifts.
-Its 3DS side does the same for the 3DS's Virtual Console games. It is a plain static site
-with no build step and no server.
+The page at <https://switch.gblink.io> and https://3ds.gblink.io, which opens on the
+3DS. It installs the firmware on both boards, stores the Switch keys on the ESP32, and
+then either carries the link between the boards, plays a game in its own emulator,
+trades with the Switch by itself, or sends it Mystery Gifts. Its 3DS side does the same
+for the 3DS's Virtual Console games. It is a plain static site with no build step and no
+server.
 
 ## Modes
 

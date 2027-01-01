@@ -1596,6 +1596,8 @@ const PATHS = [...SWITCH_PATHS, ...VC_PATHS];
 const PATH_STORE = 'gblink-switch-path';
 const VC_PATH_STORE = 'gblink-3ds-path';
 const CONSOLE_STORE = 'gblink-console';
+// The console a first visit opens on: 3ds.gblink.io is the same page, for the 3DS.
+const HOME_CONSOLE = location.hostname.startsWith('3ds.') ? '3ds' : 'switch';
 const consoleOf = (path) => (VC_PATHS.includes(path) ? '3ds' : 'switch');
 // Where the page drives the board in its 3DS mode. Elsewhere it is in its Switch mode, where it also listens for a 3DS's room by
 // itself (the Game Boy tab).
@@ -3196,7 +3198,8 @@ async function start() {
     wireUp();
     // URL hash overrides the remembered tree.
     const asked = location.hash.slice(1);
-    const lastConsole = remembered(CONSOLE_STORE) === '3ds' ? '3ds' : 'switch';
+    const kept = remembered(CONSOLE_STORE);
+    const lastConsole = ['switch', '3ds'].includes(kept) ? kept : HOME_CONSOLE;
     const lastPath = remembered(lastConsole === '3ds' ? VC_PATH_STORE : PATH_STORE);
     state.path = PATHS.includes(asked) ? asked : PATHS.includes(lastPath) && consoleOf(lastPath) === lastConsole ? lastPath : lastConsole === '3ds' ? VC_PATHS[0] : 'gba';
     state.console = consoleOf(state.path);

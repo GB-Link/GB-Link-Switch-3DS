@@ -292,7 +292,7 @@ French, German, Italian and Spanish; see [`cards/`](cards/README.md).
 
 ## 3DS Virtual Console
 
-Pick *3DS* at the top of the page, or open https://switch.gblink.io/#vc-gb. The ESP32
+Pick *3DS* at the top of the page, or open https://3ds.gblink.io. The ESP32
 board links the 3DS's Virtual Console releases of Pokémon Red, Blue, Yellow, Gold, Silver
 and Crystal with:
 
