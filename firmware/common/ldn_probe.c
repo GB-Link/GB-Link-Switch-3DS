@@ -31,6 +31,16 @@
 #include "ldn_udp.h"
 #include "ldn_wire.h"
 #include "gba_vcc.h"
+#include "vc_mode.h"
+#include "vc_watch.h"
+#include "board_mode.h"
+#include "esp_system.h"
+#include "gbl_link.h"
+#include "pico_link.h"
+#include "wa_adapter.h"
+#if CONFIG_UDS_LINK_PORT
+#include "linkport.h"
+#endif
 #define printf ldn_wire_printf
 static esp_netif_t *s_station_netif;
 
@@ -227,6 +237,7 @@ static void promiscuous_rx(void *buffer, wifi_promiscuous_pkt_type_t type)
     if (type != WIFI_PKT_MGMT) return;
     if (length >= 16) antenna_note(frame + 10, packet->rx_ctrl.rssi);
     remember_association(frame, length);
+    if (length >= 28) vc_watch_frame(frame, length - 4);
 
     /* Management type 0, action subtype 13, little-endian frame control. */
     /* sig_len includes the 4-byte FCS. */
@@ -638,6 +649,20 @@ esp_err_t ldn_session_configure(const char *ssid, const char *bssid, const char 
     return result;
 }
 
+/* A client selected the GB-Link's Game Boy mode: the Switch side stops and the link port's pins
+   go to the Game Boy link. */
+static void release_link_port(void)
+{
+    pia_bridge_stop();
+    pico_link_stop();
+    wa_adapter_stop();
+    esp_wifi_stop();
+    gba_vcc_stop();
+#if CONFIG_UDS_LINK_PORT
+    linkport_init();
+#endif
+}
+
 static void run_private_join(void)
 {
     s_probe_task = xTaskGetCurrentTaskHandle();
@@ -670,6 +695,7 @@ static void run_private_join(void)
         if (now - last_advertisement >= 250000) { export_advertisement(); last_advertisement = now; }
         antenna_poll(now);
         gba_vcc_poll(now);
+        gbl_service(release_link_port);
         /* The GBA<->Switch protocol ticks every ~16.7 ms; keep this delay minimal. */
         vTaskDelay(pdMS_TO_TICKS(1));
     }
@@ -692,7 +718,27 @@ void app_main(void)
     bridge_board_init();
     /* Before anything else allocates: see pia_crypto_prepare. */
     pia_crypto_prepare();
+    esp_err_t error = nvs_flash_init();
+    if (error == ESP_ERR_NVS_NO_FREE_PAGES ||
+        error == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_ERROR_CHECK(nvs_flash_erase());
+        error = nvs_flash_init();
+    }
+    ESP_ERROR_CHECK(error);
+    /* The mode a client restarted the board into; otherwise pin 1 at power-up or reset: a Game
+       Boy or Game Boy Color game on the link port (5 V) is the Game Boy and 3DS Virtual Console
+       mode, anything else, including a board that does not sense pin 1, the Switch bridge. The
+       bridge restarts itself after each session (a software restart) and stays the bridge. */
     gba_vcc_start();
+    const gba_vcc_state_t pin1 = gba_vcc_boot_state();
+    board_mode_t mode = BOARD_MODE_LDN;
+    if (!board_mode_take_request(&mode) && pin1 == GBA_VCC_GB && esp_reset_reason() != ESP_RST_SW)
+        mode = BOARD_MODE_UDS;
+    if (!vc_mode_supported() || mode == BOARD_MODE_WA) mode = BOARD_MODE_LDN;
+    board_mode_set_current(mode);
+    if (mode == BOARD_MODE_UDS) vc_mode_run();
+    pia_bridge_set_state(vc_mode_lend_ram(pia_bridge_state_size()));
+    if (mode == BOARD_MODE_GB) { gba_vcc_stop(); gbl_mode_boot(); }
     esp_chip_info_t chip;
     esp_chip_info(&chip);
     uint32_t flash_bytes = 0;
@@ -701,13 +747,6 @@ void app_main(void)
              CONFIG_IDF_TARGET, chip.revision, chip.cores,
              flash_bytes / (1024 * 1024), esp_get_idf_version());
     ESP_LOGI(TAG, "console=%s", bridge_transport_name());
-    esp_err_t error = nvs_flash_init();
-    if (error == ESP_ERR_NVS_NO_FREE_PAGES ||
-        error == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        ESP_ERROR_CHECK(nvs_flash_erase());
-        error = nvs_flash_init();
-    }
-    ESP_ERROR_CHECK(error);
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     /* LDN assigns a static address after authentication; it does not use DHCP. */

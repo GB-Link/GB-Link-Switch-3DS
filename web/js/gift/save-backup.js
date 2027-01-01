@@ -3,8 +3,8 @@
 // script, and each pass sends the next stretch of the 128 KB save chip,
 // compressed into a message of up to 1 KB. The exchange ends with a message of
 // the page's own, which the game shows without saving, so the backup leaves the
-// save as it was. A backup the link cut short is kept, and the same game's next
-// backup goes on from where it stopped.
+// save as it was. A backup the link cut short is kept for a short while, and the
+// same game's next backup then goes on from where it stopped.
 
 import {
     CLI, CLIENT_SCRIPTS, MG_LINK, WonderCardServer, clientScript, parseGameData, romId,
@@ -19,14 +19,11 @@ const CLI_MSG_BUFFER_FAILURE = 14;
 
 export const BACKUP_ROMS = Object.keys(SAVE_SCRIPTS);
 
-// Backups cut short, by game and player: { save, at }.
+// Backups cut short, by game and player: { save, at, heardAt }. Playing on and saving
+// changes the chip, so what was read counts only for as long as it takes to come back.
+export const RESUME_MS = 120000;
 const unfinished = new Map();
 const playerKey = (game) => `${game.gameCode} ${game.trainerId} ${Array.from(game.playerName).join(',')}`;
-
-// How far a game's unfinished backup got, in bytes, or 0.
-export function unfinishedBackup(game) {
-    return game ? unfinished.get(playerKey(game))?.at ?? 0 : 0;
-}
 
 const u16 = (bytes, at) => bytes[at] | (bytes[at + 1] << 8);
 const u32 = (bytes, at) => (bytes[at] | (bytes[at + 1] << 8) | (bytes[at + 2] << 16) | (bytes[at + 3] << 24)) >>> 0;
@@ -96,6 +93,19 @@ export function describeSave(save) {
     return { slots, sound: sound.length > 0, counter: sound.length ? Math.max(...sound.map((slot) => slot.counter)) : null };
 }
 
+// Whether a save is Ruby's or Sapphire's, whose sectors can pass FireRed's checksums: their
+// sector 0 is empty past 0x890, where FireRed and LeafGreen keep the key to their numbers.
+const RS_SECTOR_0 = 0x890;
+export function isRubySapphireSave(save) {
+    const { slots } = describeSave(save);
+    for (let i = 0; i < 2 * SECTORS_PER_SLOT; i++) {
+        const at = i * SECTOR_BYTES;
+        if (!slots[Math.floor(i / SECTORS_PER_SLOT)].sound || u16(save, at + 0xff4) !== 0) continue;
+        if (save.subarray(at + RS_SECTOR_0, at + SECTOR_DATA).every((byte) => byte === 0)) return true;
+    }
+    return false;
+}
+
 // The list entry: no card, the backup instead.
 export const SAVE_EVENTS = [{
     id: 'save-backup',
@@ -126,7 +136,8 @@ export class SaveBackupServer extends WonderCardServer {
         }
 
         const key = playerKey(game);
-        const kept = unfinished.get(key) ?? { save: new Uint8Array(SAVE_BYTES), at: 0 };
+        const earlier = unfinished.get(key);
+        const kept = earlier && Date.now() - earlier.heardAt < RESUME_MS ? earlier : { save: new Uint8Array(SAVE_BYTES), at: 0, heardAt: 0 };
         unfinished.set(key, kept);
         const { save } = kept;
         const total = SAVE_BYTES / 1024;
@@ -147,6 +158,8 @@ export class SaveBackupServer extends WonderCardServer {
                 // Past the end, a pass answers with its 4-byte word.
                 const before = at;
                 if (at < SAVE_BYTES) kept.at = at = inflate(tokens, save, at);
+                kept.heardAt = Date.now();
+                if (at >= SAVE_BYTES) unfinished.delete(key);
                 passes += 1;
                 // The whole save is in: the page offers it now, whatever becomes of the
                 // exchange's ending.
@@ -163,7 +176,6 @@ export class SaveBackupServer extends WonderCardServer {
         ]));
         this.send(MG_LINK.DYNAMIC_MSG, BACKED_UP);
         await this.receive(MG_LINK.READY_END);
-        unfinished.delete(key);
         return { outcome: 'backed-up', game, save, summary: describeSave(save) };
     }
 }

@@ -242,6 +242,7 @@ export class GbaEmulator {
         }
         while (due > 0 && this.running) {
             const ran = this.m._emu_run(Math.min(due, FRAME_CYCLES));
+            if (ran <= 0) break;
             this.ran(ran);
             due -= ran;
         }

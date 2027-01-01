@@ -1,0 +1,334 @@
+/* Copyright (c) 2026 Gr3nSkyDragon
+ *
+ * Licensed under the GNU General Public License, version 3 or any later version. See LICENSE at the top of this repository. */
+#ifndef GB_SIO_UDS_WIRE_H
+#define GB_SIO_UDS_WIRE_H
+
+#include <mgba-util/common.h>
+
+#include <mgba/internal/gb/sio/uds-cable.h>
+
+CXX_GUARD_START
+
+/*
+ * The wire-level front end of the Virtual Console wrapper (doc/uds-wrapper-plan.md, section 9, step 3): a permanent slave on a
+ * Game Boy link cable. The cartridge (real, or an emulated ROM treated as one) is always the master and clocks every exchange;
+ * this module decides what the slave shifts out. It knows nothing of an emulator, a pin or a clock: the caller says "the master
+ * clocked byte b" and asks for the byte to load for the next exchange.
+ *
+ * What a real master forces on the design (measured in docs/cable, and from home/serial.asm):
+ *  - A slave's reply is loaded before the master clocks, so the reply to exchange i is decided before byte i is known; it can
+ *    depend on bytes up to i-1 and on what the 3DS has delivered.
+ *  - The master's data lags one exchange: the byte set for exchange n is shifted out in exchange n+1, so every phase starts
+ *    with a stale byte (the previous byte left in the serial register) and ends with one stranded in it.
+ *  - FE is "no data": the ROM re-sends the same byte one frame later. When no unit from the 3DS is available the reply is FE and
+ *    no unit is sent; the cartridge retries, and units exist only for exchanges that completed (the emulator model's rule).
+ *  - FF is an idle line: while the Pia session is not joined the cartridge sees no partner.
+ *  - The cartridge's sync loops (fixed counts) and the 3DS's sync burst (another length) are not the same size, so during a sync
+ *    the 3DS side runs by itself (udsCableSync) and the cartridge gets synthetic replies that make its own loops finish with the
+ *    3DS's nybble.
+ *
+ * Phases, and what each does with the cartridge's bytes (the unit stream is the one the hook wrapper sends, see uds-gblink.c):
+ *  DOWN   no session (or a sync that timed out): FF, nothing is sent.
+ *  ROLE   offers 02 to the master's 01; no unit (the VC has no role bytes).
+ *  IDLE   between phases. 00 and FE are stale bytes and are dropped; a 6x starts a SYNC, a Dx a MENU, anything else PASS. The
+ *         first byte after a quiet gap that ended a PASS is the byte stranded by the lag: it is sent as a unit.
+ *  SYNC   starts at the first 6x. The cartridge's loop 1 (6x until a 6x reply), loop 2 (ten more) and loop 3 (ten 00; the tenth is
+ *         stranded into the next burst) are counted but produce no units: the 3DS side runs by itself. When both are finished
+ *         the next byte decides: a 6x is the next sync, a Dx the menu, anything else raw exchange, in which case the stale
+ *         byte that preceded the sync is sent first (the hook wrapper's raw exchange after a sync starts with it). That byte is an
+ *         exchange like any other and goes out as a unit: plain transfer starts (zero bytes) are not retried after FE, and a
+ *         dropped unit leaves the 3DS waiting, where one unit too many does no harm.
+ *  MENU   one unit per Dx byte (three per call, as the hook wrapper), replies are the 3DS's selection (last Dx unit seen,
+ *         D0 until one). A 00 is held: the next Dx shows it was a cycle's stale byte; if the menu ends it is the final transfer and
+ *         is sent. If the 3DS pressed A and we did not, its further units are answered with its choice (uds-cable's echo).
+ *  PASS   one unit per completed exchange (a unit from the 3DS is the reply; with none, FE, and the byte is sent once).
+ * A quiet gap (UDS_WIRE_GAP_MS) ends MENU and PASS; every sync in a recorded trade follows one.
+ *
+ * Blocks (the fd preambles) are PASS here; bulk buffering is the next step.
+ */
+
+#define UDS_WIRE_RX 1024 // more than the largest block and its preamble
+#define UDS_WIRE_PENDING_MAX 12 // most units sent ahead of the 3DS's while the cartridge waits (the send window is 25)
+
+enum UDSWirePhase {
+	UDS_WIRE_DOWN,
+	UDS_WIRE_ROLE,
+	UDS_WIRE_IDLE,
+	UDS_WIRE_SYNC,
+	UDS_WIRE_MENU,
+	UDS_WIRE_PASS,
+	UDS_WIRE_RAW, /* the page drives the post-table ACE stream directly */
+};
+
+enum UDSWireSyncPart {
+	UDS_WIRE_SYNC_LOOPS12, // 6x bytes: the cartridge's first two loops
+	UDS_WIRE_SYNC_LOOP3, // 00 bytes, counted to ten
+	UDS_WIRE_SYNC_DONE, // the cartridge's loops are over
+};
+
+struct UDSWire;
+/* GB-Link merge: optional local-side hooks used by the standalone Gen 1 VC
+ * payload controller. Wires without a hook retain the original behaviour. */
+struct UDSWireHook {
+	void* context;
+	void (*passByte)(void* context, struct UDSWire* wire, uint32_t nowMs, uint8_t byte);
+	void (*hostByte)(void* context, struct UDSWire* wire, uint32_t nowMs, uint8_t byte);
+	bool (*tableByte)(void* context, struct UDSWire* wire, uint8_t block, uint8_t byte, uint8_t* replacement);
+	void (*exchanged)(void* context, struct UDSWire* wire, uint32_t nowMs, uint8_t masterByte);
+	void (*poll)(void* context, struct UDSWire* wire, uint32_t nowMs);
+	void (*menuDone)(void* context, struct UDSWire* wire);
+};
+
+struct UDSWire {
+	const struct UDSWireHook* hook;
+	struct UDSCable cable; // the unit port, the 3DS side of the sync and the menu echo
+	struct UDSUnitPort inner; // the caller's port; the cable's own counts the units that pass through it
+	unsigned sentUnits; // units sent and received in this session; both streams count from their first unit and are index-paired
+	unsigned recvUnits;
+
+	enum UDSWirePhase phase;
+	bool begun; // this session's first unit has been sent (once per link-up, so a sync timeout does not start another)
+	bool idleZeroSent; // the slave's 00 after the role handshake
+	bool strandedPending; // the next byte is the one stranded by the lag at the end of a PASS
+	bool outstanding; // a unit has been sent for the exchange the cartridge is retrying after FE ...
+	uint8_t outstandingByte; // ... and this is its byte
+	bool preloadHost; // the byte loaded for the next exchange is the 3DS's next unit
+	uint8_t lastMaster;
+	uint32_t lastExchangeMs;
+	bool rawAfterBlocks; // GB-Link merge: leave the three table blocks for a raw ACE stream
+	bool postRawDrain; // discard loader replies until the first battle action
+	bool postRawEmptyLogged;
+	bool postRawPrompted; // an idle FE has been sent to bring the 3DS out of raw mode
+	uint8_t postRawTrace;
+	bool rawRefused; // the last raw exchange was refused by the session's send window
+	uint32_t rawSent;
+	uint32_t rawReceived;
+	// 3DS units received while the raw ACE stream runs. The page can read
+	// them back through GB_RAW to verify the ROM before installing an overlay.
+	uint8_t rawReplies[256];
+	uint16_t rawReplyHead;
+	uint16_t rawReplyCount;
+
+	// sync
+	uint8_t cartNybble; // the nybble the cartridge is syncing
+	uint8_t syncHigh; // and its high nybble: 60 in Gen 1; Gen 2 uses 60, 70 (Trade Center) or 80 (Colosseum) by link mode
+	bool gen2; // Gen 2 syncs are recognised in all three ranges
+	bool genDetect; // the generation is not known yet: the cartridge's first sync tells it (udsWireSetGeneration 0)
+	uint8_t family; // GB-Link merge: the 3DS game's language family (UDS_WIRE_FAMILY_*, udsWireSetFamily)
+	int hostNybble; // the 3DS's nybble, -1 until its 6x unit has been read
+	bool syncDone; // the 3DS side of the sync has finished
+	enum UDSWireSyncPart syncPart;
+	unsigned zeros; // 00 bytes seen in loop 3
+	uint8_t stale; // the byte that preceded the sync's first 6x
+
+	// menu
+	uint8_t menuHost; // the 3DS's selection, as the cartridge is told it
+	bool menuHostKnown; // a selection of the 3DS's has been read (Gen 2: until then the cartridge is told FE, see udsWirePreload)
+	bool pendingZero; // a 00 is held: stale byte of the next cycle, or the final transfer
+	bool hostPress; // the 3DS has pressed A or B (and the cartridge has been told)
+	bool cartPress;
+	bool menuEra; // from the menu's start until its leftovers have been read: the 3DS's Dx units are tracked
+	bool echoWanted; // the menu ended and the echo is armed once the debt is paid, if the 3DS pressed and the cartridge did not
+	uint32_t menuEndMs; // GB-Link merge: when the menu ended (the echo's debt must be paid soon after, see udsWirePoll)
+	bool cartEcho; // also echo the other way (udsWireSetCartEcho): the cartridge pressed and the 3DS had not taken its choice
+	bool master; // GB-Link merge: a cartridge that clocks the link itself, at its own pace (udsWireSetMaster)
+	bool mailLead; // GB-Link merge: the stand-ins in front of the cartridge's mail have gone out (see _pass)
+	uint8_t menuCart; // the cartridge's selection with A or B pressed, for that echo
+
+	// Units sent whose partner (the 3DS's unit with the same index) has not been read yet. Index pairing is what the 3DS
+	// relies on and what keeps a sync from being answered by an old unit: every unit sent without a read adds to the debt,
+	// and the debt is paid by reading (and dropping) the 3DS's units as they arrive, before anything else reads.
+	unsigned readDebt;
+
+	// Blocks (PASS). Serial_ExchangeBytes ignores replies until an fd, then stores the next `size` replies whatever they are: with
+	// only the serial interrupt enabled an FE reply is not retried but returned as data. So once a block's data has started the
+	// replies must never run dry, and the first fd of a block is held until the whole block is queued.
+	bool blockStoring;
+	unsigned blockIndex; // which block of the cycle (random numbers, player data, patch lists) the cartridge is receiving
+	unsigned blockRemaining;
+	unsigned blockUnderruns; // replies that had to be FE inside a block's data (the block is damaged)
+	bool mailMode; // Gen 2 after the patch lists: the Trade Center's mail block, a plain ExchangeBytes (see _pass)
+	bool mailPre; // the 3DS's own $20 run has started (units before it are left over from the patch block and are dropped)
+	bool mailData; // the mail block's first byte after the $20 run has been served (before it, late replies are $20 and nothing is dropped)
+	bool rnCovered; // the 3DS's random-number list has been covered with fd (see _pass)
+	bool rnSuppress; // the cartridge's own list's units are being dropped
+	unsigned rnListEnd; // the stream position just after the 3DS's list
+	bool rnSeenFd;
+	unsigned rnNumbers; // its numbers seen so far
+	unsigned blockSkip; // units to drop from the buffer so that an FE stored as data does not shift the block
+	unsigned blockLate; // GB-Link merge: a master's replies stored as FE inside this block, its units dropped when the block is over
+	unsigned rnTarget; // GB-Link merge: where a master's random-number list goes (see _rnMaster in uds-wire.c)
+	uint8_t heldMenu; // GB-Link merge: a master's menu byte that came while the 3DS's side of a sync was finishing, sent once it is done
+	bool rnWatch; // GB-Link merge: a master's sync has started, and the 3DS's next fd is the start of its list (rnFirst)
+	bool battle; // GB-Link merge: a Gen 2 Colosseum's battle, from the end of its blocks: its turns are syncs (see _battleSyncByte)
+	bool rnFirstSeen;
+	unsigned rnFirst;
+	unsigned blockDrop; // the cartridge's preamble fd left out so that its block starts where the 3DS's window does
+	bool dataAligning; // the player block's preamble is going out: fd up to dataTarget, then the data (see _alignBlock)
+	bool dataFirst; // the next byte is the first after the ignoring ended: the stale one, sent as fd
+	unsigned dataTarget; // the stream position of the player block's first data byte
+	bool preloadFill; // the reply loaded is a stand-in for the block's last byte, which the 3DS has not produced yet
+	bool blockHeld; // GB-Link merge: the master reads the 3DS's next block ahead and is not ready to exchange its own (udsWireAhead)
+
+	// PASS has its own receive buffer. The 3DS only produces its next unit once it has ours (its exchanges block), so every
+	// exchange of the cartridge sends a unit (up to UDS_WIRE_PENDING_MAX ahead of what has been read) and the 3DS's units are read
+	// into the buffer as they arrive; the cartridge is answered from the buffer, at wire speed, whenever it has what is needed.
+	uint8_t rx[UDS_WIRE_RX];
+	unsigned rxHead;
+	unsigned rxCount;
+	int pending; // units sent while ignoring/waiting that have not been matched by a read yet
+};
+
+// Replies the cartridge stores after the fd that ends its ignoring, for the three blocks of an exchange (random numbers with their
+// preamble, the 424-byte player block, the 200-byte patch lists) in the order they come.
+#define UDS_WIRE_BLOCKS 3
+#define UDS_WIRE_RN_POSITIONS 18 // the list's exchanges on the 3DS: the fd that ends its ignoring, seven of preamble, ten numbers
+#define UDS_WIRE_RN_NUMBERS 10
+#define UDS_WIRE_RN_AT 3 // GB-Link merge: a master's numbers go from the 3DS's list start T plus this (its window is T-1 to T+15)
+#define UDS_WIRE_PREAMBLE 6 // fd in front of the player block (SERIAL_PREAMBLE_LENGTH)
+#define UDS_WIRE_PATCH_PREAMBLE 3 // fd in front of the patch lists (SERIAL_PATCH_PREAMBLE_LENGTH)
+// Where the player block's first data byte goes, from the 3DS's first preamble fd T (see _alignBlock in uds-wire.c)
+#define UDS_WIRE_DATA_AT_GEN1 6 // as Gen 2: the Gen 1 window's start is not measured (see _alignBlock)
+#define UDS_WIRE_DATA_AT_GEN2 6
+
+// GB-Link merge: the 3DS's mail starts about 11 units after its patch lists (its leftovers, see _pass), a cartridge's one unit after them
+// (a stale byte, then its $20 run): a cartridge that cannot be held fills the difference with $20 in front of its own run.
+#define UDS_WIRE_MAIL_LEAD 10
+#define UDS_WIRE_MAIL_PREAMBLE_BYTE 0x20 // opens the Gen 2 mail block (five of them from a game; the receiver accepts a run of any length)
+
+// GB-Link merge: the games' language families (Lorenzooone's PokemonGB_Online_Trades, as PokeUDS's pokeuds.vc.link Layout). Japanese
+// names are 6 bytes, not 11, so its player block is 65 units shorter; Korean mail opens with a $52 run. Everything else is the same.
+#define UDS_WIRE_FAMILY_INTL 0
+#define UDS_WIRE_FAMILY_JP 1
+#define UDS_WIRE_FAMILY_KR 2
+#define UDS_WIRE_PLAYER_BLOCK_JP 359
+#define UDS_WIRE_MAIL_PREAMBLE_KR 0x52
+
+#define UDS_WIRE_IDLE_LINE 0xFF
+#define UDS_WIRE_NO_DATA 0xFE
+#define UDS_WIRE_ROLE_SLAVE 0x02 // what the slave offers; the master's own offer is 01
+#define UDS_WIRE_GAP_MS 400 // no exchange for this long ends a MENU or a PASS
+#define UDS_WIRE_LOOP3_ZEROS 10
+#define UDS_WIRE_MENU_AHEAD 12 // most units owed (sent, partner unread) before the menu stops sending, so the send window cannot fill
+#define UDS_WIRE_PEEK_ANSWER 0xFE // GB-Link merge: udsWirePeek's answer to a unit it does not leave: no sync, menu or block byte
+
+// GB-Link merge: what udsWirePeek found
+enum UDSWirePeek {
+	UDS_WIRE_PEEK_LEFT, // a unit in the range asked for, or a block's fd: left for the sync or the block that takes it
+	UDS_WIRE_PEEK_ANSWERED, // another unit, answered
+	UDS_WIRE_PEEK_WAITING, // another unit, left (no answer asked for)
+	UDS_WIRE_PEEK_NONE, // nothing from the 3DS yet
+	UDS_WIRE_PEEK_BUSY, // the master is in a phase, or the 3DS's side of its sync is still finishing
+};
+
+void udsWireInit(struct UDSWire* wire, const struct UDSUnitPort* port);
+void udsWireSetHook(struct UDSWire* wire, const struct UDSWireHook* hook);
+// 2 makes syncs in the 70 and 80 ranges count as syncs too (Gen 2 picks the range by link mode); 1 (the default) only 60.
+// 0: not known (a cartridge behind a GB-Link, whose header nobody can read). The cartridge's first sync tells it: the Cable Club
+// receptionist's is 60 in Gen 1 (pokered cable_club_npc.asm: nybble 0) and 61 in Gen 2 (CheckLinkTimeout_Receptionist sets link
+// action 1 before any room's range is chosen, Time Capsule included), and a 70 or 80 range is Gen 2's alone. Nothing before that
+// sync depends on the generation. Until it is known the wire behaves as Gen 1 but recognises the 70 and 80 ranges.
+void udsWireSetGeneration(struct UDSWire* wire, int generation);
+// 1 or 2, or 0 while it is still to be detected.
+int udsWireGeneration(const struct UDSWire* wire);
+// GB-Link merge: the 3DS game's language family (UDS_WIRE_FAMILY_*), which its room tells; international until set.
+void udsWireSetFamily(struct UDSWire* wire, int family);
+
+// Off by default. On, a menu the cartridge chose first is echoed to the 3DS as the 3DS's own choice is echoed to the cartridge: a
+// Gen 1 game that pressed A while its partner had not uses its own selection and leaves the menu at once (LinkMenu,
+// .doneChoosingMenuSelection), counting on the partner to read it in that same call; the 3DS's calls need not line up with the
+// cartridge's, so it may still be waiting for the choice when the cartridge has gone. Its further units are answered with the
+// cartridge's selection until it is quiet. Every caller turns it on (mGBA's master and slave cartridge paths, the board's
+// wrapper); it stays a switch so that a test can run the wire without it.
+void udsWireSetCartEcho(struct UDSWire* wire, bool enabled);
+// GB-Link merge: the cartridge clocks the link itself and nothing waits for it inside a block or its mail: a real cartridge that is player
+// 1 (GB-Link's player1.c). Its mail goes out behind UDS_WIRE_MAIL_LEAD stand-ins, and units the 3DS is owed when a PASS goes quiet are
+// sent as stand-ins (see _pass and udsWirePoll).
+void udsWireSetMaster(struct UDSWire* wire, bool master);
+
+// GB-Link merge: after the three table blocks, pass bytes and 3DS units through
+// unchanged until the page stops the raw stream. This carries the VC-side ACE
+// loader, which is not a Game Boy table cycle. Disabling leaves the wire idle
+// and hides the loader's remaining replies until the first 6x battle action.
+void udsWireSetRawAfterBlocks(struct UDSWire* wire, bool enabled);
+bool udsWireRawRefused(const struct UDSWire* wire);
+uint32_t udsWireRawOutstanding(const struct UDSWire* wire);
+int udsWireRawRead(struct UDSWire* wire);
+bool udsWireRawReplyPending(const struct UDSWire* wire);
+void udsWireRawClear(struct UDSWire* wire);
+
+// Values in GB_REPLY while the wire is in its raw phase.
+#define UDS_WIRE_RAW_RETRY 0x00
+#define UDS_WIRE_RAW_ACCEPTED 0xFF
+
+// UDS_CMD_GB_RAW argument values.
+#define UDS_GB_RAW_DISABLE 0
+#define UDS_GB_RAW_ENABLE 1
+#define UDS_GB_RAW_QUERY 2
+#define UDS_GB_RAW_READ 3
+#define UDS_GB_RAW_CLEAR 4
+#define UDS_GB_RAW_BATCH 5
+#define UDS_GB_RAW_POLL 6
+#define UDS_GB_RAW_DRAIN 7
+#define UDS_GB_RAW_NO_INPUT 0xFE
+#define UDS_GB_RAW_BATCH_MAX 16
+/* Raw traffic is independent of the ordinary cable's smaller send window.
+ * Keep at most 32 host units unpaired so a large USB write cannot queue the
+ * whole payload ahead of the 3DS. */
+#define UDS_GB_RAW_BATCH_LIMIT 32
+/* UDS_GB_RAW_POLL result flags. Values below 0x100 are the outstanding count. */
+#define UDS_GB_RAW_POLL_REPLY 0x100
+#define UDS_GB_RAW_POLL_QUEUED 0x200
+#define UDS_GB_RAW_POLL_REFUSED 0x300
+#define UDS_GB_RAW_POLL_REPLY_QUEUED 0x400
+#define UDS_GB_RAW_POLL_REPLY_REFUSED 0x500
+
+// Call every millisecond or so: brings the session's state in (link up, link lost), runs the 3DS side of a sync and ends a
+// MENU or PASS that has gone quiet.
+void udsWirePoll(struct UDSWire* wire, uint32_t nowMs);
+
+// The byte the slave shifts out in the next exchange. Does not change any state apart from remembering whether it came from
+// the 3DS, so it may be called any number of times.
+uint8_t udsWirePreload(struct UDSWire* wire);
+
+// GB-Link merge: the 3DS's next unit, between the phases of a master that clocks at its own pace and has no choice of its own to sync
+// (a page's trade engine, whose partner is another player online: it passes on the 3DS's choice first and syncs the other player's
+// into the 3DS once it has it, as it does with a cartridge's). The 3DS sends its unit of each exchange first and waits for ours, so
+// its sync's first unit is there before the master has sent anything. A unit in `high`'s range, or a block's fd, is told and left
+// for the sync or the block that takes it; any other is told and, with `answer`, answered with UDS_WIRE_PEEK_ANSWER so that the
+// 3DS's game goes on to its next exchange (as a cartridge's partner in its menu would let it).
+enum UDSWirePeek udsWirePeek(struct UDSWire* wire, uint8_t high, bool answer, uint8_t* unit);
+
+// GB-Link merge: the 3DS's units of the block that comes next, from the `from`th on, copied and left for the exchange that takes them.
+// The 3DS sends a whole block, but for its last units (UDS_WIRE_BURST_SLACK), before it needs one of ours, and waits for ours as long
+// as it takes: a master whose own block is not there yet (another game's, at its table) can have the 3DS's first. A PASS that is
+// read ahead goes on with no exchange, and with `hold` its next block does not open. Returns how many were copied; 0 outside a PASS.
+size_t udsWireAhead(struct UDSWire* wire, uint32_t nowMs, unsigned from, bool hold, uint8_t* units, size_t size);
+
+// The master clocked an exchange and `masterByte` arrived. Call udsWirePreload afterwards for the next one.
+void udsWireExchanged(struct UDSWire* wire, uint32_t nowMs, uint8_t masterByte);
+void udsWireExchangedRaw(struct UDSWire* wire, uint32_t nowMs, uint8_t masterByte);
+// GB-Link merge: the exchange about to be given to udsWireExchanged went out with FE, not with the byte udsWirePreload gave (a slave
+// whose reply was not ready in time): it is taken as an exchange the 3DS had no unit for.
+void udsWireNoReply(struct UDSWire* wire);
+
+// GB-Link merge: replies decided ahead of their exchange, for a slave that loads each one before the exchange ahead of it is over (a
+// GB-Link's passive mode, gblink_port.h). The reply is decided on a copy of the wire run ahead over the replies already decided
+// (udsWireCopy), and the wire itself is told, before each exchange, which one went out with it (udsWireReplied).
+struct UDSWireReply {
+	uint8_t byte;
+	bool host; // the 3DS's next unit
+	bool fill; // a stand-in for a unit the 3DS has not produced yet
+};
+// udsWirePreload, with what the byte is.
+struct UDSWireReply udsWireReply(struct UDSWire* wire);
+// The exchange about to be given to udsWireExchanged went out with `reply`. False if the wire would now have chosen another.
+bool udsWireReplied(struct UDSWire* wire, struct UDSWireReply reply);
+// `to` becomes a copy of `from` whose units, sent and read, and trace go through `port`: the copy can be run ahead with no effect on
+// `from` or its session.
+void udsWireCopy(struct UDSWire* to, const struct UDSWire* from, const struct UDSUnitPort* port);
+
+CXX_GUARD_END
+
+#endif

@@ -1,9 +1,8 @@
 # FRLG Serial Bridge Protocol v1
 
 This specification defines the protocol between the C# host and the wireless bridge device. The device
-model plays no part in compatibility decisions. The version 1 reference implementations are in
-`firmware/esp32-c6/main/` and `firmware/esp32-c3/main/` (`ldn_wire.c`, `ldn_control.c`, `ldn_udp.c`), with
-the `firmware/bridge-common/` sources shared by the S3 and C6 bridges and the `firmware/esp32/main/` port, all derived from the C3 implementation;
+model plays no part in compatibility decisions. The version 1 reference implementation for every chip is in
+`firmware/common/` (`ldn_wire.c`, `ldn_control.c`, `ldn_udp.c`);
 the host implementation is in `host/core/SerialProtocol.cs` and `host/core/TradeSession.cs`.
 Paths in this document are relative to the repository root.
 
@@ -274,3 +273,138 @@ reading pin 1 of the GBA's link port (menuconfig, "LDN bridge") prints
 `LDN_GBA_VCC <millivolts> <off|gba|gb>` at boot and whenever pin 1 changes: `gba` is
 3.3 V, a GBA game running, and `gb` is 5 V, a Game Boy or Game Boy Color cartridge.
 In binary mode the bridge's own log lines arrive as type 3 messages.
+
+## The 3DS mode
+
+`LDN_MODE UDS` restarts the board in its 3DS mode, where it links a Game Boy Pokémon game
+with the Virtual Console release of Red, Blue, Yellow, Gold, Silver or Crystal on a 3DS.
+`LDN_MODE LDN` restarts it back in its Nintendo Switch mode, and `LDN_MODE` reports the
+current one. The 3DS mode keeps the console's framing, `LDN_HELLO` and the `LDN_KEY`
+commands; the 3DS key is stored as `LDN_KEY slot0x2DKeyN <32 hex digits>` and reported by
+`LDN_KEYS`, never read back.
+
+The Nintendo Switch mode also goes to the 3DS mode by itself, for a Game Boy whose pin 1 the
+board cannot read: one behind a GB-Link on the board's UART, or one on the board's own link
+port that leaves pin 1 unpowered. With the 3DS key stored and no host on the console, the board
+listens for a 3DS's Virtual Console room while it waits for a GBA (not while pin 1 shows a GBA
+game's 3.3 V), and on hearing one restarts with `LDN_MODE_RESTART UDS 3DS-room`, or
+`LDN_MODE_RESTART UDS 3DS-room GB-Link` with the Game Boy on the GB-Link's port, which the board
+puts in its Game Boy mode at 5 V. It restarts back in its Nintendo Switch mode (the GB-Link's
+port at 3.3 V again) after two minutes with no Game Boy at a receptionist, or one minute after
+the Game Boy has left; a host that speaks on the console keeps it in the 3DS mode.
+
+A board that can be driven by a host in this mode lists `vc-host` among `LDN_HELLO`'s
+capabilities. The host then talks to the link with two more message types:
+
+| Type | Direction | payload |
+| --- | --- | --- |
+| 8 | host -> device | `type:1 \| seq:1 \| body`: a request to the link |
+| 9 | device -> host | `type:1 \| seq:1 \| body`: a reply (with the request's seq) or an event |
+
+Type 8 is accepted without a session check and is not acknowledged; type 9 has request id
+0. The `type` values are those of `firmware/components/vc_adapter/uds_wire.h`:
+
+| type | Direction | body |
+| --- | --- | --- |
+| `0x09` PING | host -> device | anything; keeps the link alive |
+| `0x10` GB_START | host -> device | `flags:1 \| title:16 \| name:20` -> STATUS |
+| `0x11` GB_XFER | host -> device | `byte:1`: one transfer the host clocked -> GB_REPLY |
+| `0x12` GB_STOP | host -> device | empty -> STATUS |
+| `0x13` GB_PICO | host -> device | a GB-Link frame, as the GB-Link the board clocks |
+| `0x14` GB_PEEK | host -> device | `range:1 \| flags:1`: a look at the 3DS's next byte -> GB_PEEKED |
+| `0x15` GB_RAW | host -> device | `mode:1`: 0 stop, 1 arm after the three table blocks, 2 query unsent raw bytes, 3 read one 3DS raw reply (or -1), 4 clear raw replies -> STATUS |
+| `0x16` GB_AHEAD | host -> device | `from:2 \| flags:1` (2.6.18 on, `from` LE): the 3DS's next table block before the host sends its own -> GB_WAITING |
+| `0x82` STATUS | device -> host | `request type:1 \| result:4` (signed, LE; 0 is success) |
+| `0x84` LOG | device -> host | text |
+| `0x90` GB_STATE | device -> host | `room:1 \| session:1 \| phase:1 \| generation:1 \| channel:1 \| comm id:4 \| seed:4 \| seeded:1`, when it changes; `comm id` (2.3.1 on, LE) is the joined room's, 0 before; `seed` (2.3.5 on, LE) is the session's battle seed once `seeded` is 1 |
+| `0x91` GB_REPLY | device -> host | `byte:1 \| phase:1`: the byte the 3DS's end shifted back |
+| `0x92` GB_STATS | device -> host | ten counters, every 5 s |
+| `0x93` GB_PICO | device -> host | a GB-Link frame for the GB-Link the host stands in for |
+| `0x94` GB_PEEKED | device -> host | `result:1 \| byte:1` |
+| `0x95` GB_WAITING | device -> host | `phase:1 \| units`: the wire's phase, then up to 512 units |
+
+GB_START's `title` is the game's cartridge header title (offset 0x134), which tells the
+board the game's generation, and `name` is the name the 3DS shows, ten UTF-16LE units.
+Its flags:
+
+| Bit | Meaning |
+| --- | --- |
+| 0 | Send LOG messages |
+| 1 | The board clocks and the host answers as a GB-Link (GB_PICO both ways) |
+| 2 | With bit 1: the title is unknown; the game's first sync tells its generation. With bit 4 (2.3.1 on): the 3DS's room tells it |
+| 4 | With GB_XFER: the host clocks at its own pace, as a cartridge does |
+
+With bits 2 and 4 the board joins only a Pokémon Virtual Console room, and GB_STATE's
+`generation` is 0 until it has joined one; then it is that room's game's, 1 or 2. The host
+waits for it before its first GB_XFER.
+
+Without bit 1 the host is the Game Boy that clocks the cable: every GB_XFER is one
+transfer and its GB_REPLY the 3DS's byte. A host that sends nothing for 10 seconds is
+taken to have gone, and the link stops; a host sends PING every few seconds while it
+waits. GB_START fails with `0x105` when the board has no 3DS key and `0x106` when the
+title is not a Gen 1 or Gen 2 Pokémon game.
+
+The 3DS gives a Gen 1 game's link battles random numbers of its own in place of the
+ten the two games exchange: the next of `state = state * 0x5D588B656C078965 + 0x269EC3`
+(64 bits; the number is bits 32 to 39), each time the game's BattleRandom returns in a
+link battle. The room's host seeds `state` once a wireless session, and GB_STATE's
+`seed` is that seed. A host that runs the game itself draws the same numbers from it;
+a stock cartridge without a host-supplied payload cannot, and its Gen 1 battles with a
+3DS differ wherever chance decides. The page's stock-cartridge path uses this seed in a
+relocated battle overlay for every catalogued English, French, German, Spanish, Italian and
+Japanese Gen 1 release/revision; Gen 2 games keep their exchanged numbers on the 3DS.
+
+`GB_RAW` is the web client's path for installing that overlay in the Virtual Console game
+instead. Mode 1 keeps the three ordinary Cable Club table blocks, then switches the wire
+to a raw byte stream after the third block. While raw, `GB_REPLY` returns phase `0xFF` when
+the board accepted the host byte or `0x00` when the 3DS send window is full and the same
+byte must be retried. Mode 2 returns the number of accepted host bytes for which the 3DS
+has not yet produced a paired unit. Modes 3 and 4 expose the 3DS's units to the page
+without sending another host byte. Firmware 2.6.15 adds mode 5 `{5, bytes...}` to queue up
+to 16 bytes in one request and return the accepted count, and mode 6 to perform one atomic
+loader-wait step: it returns `0x100 | byte` when a 3DS unit is waiting, `0x200` after
+queueing one idle `0xFE`, `0x300` if that write was refused, or the number of unmatched
+host units while they are still in flight. For a non-`0xFF` reply it may queue the next
+single idle unit in the same request, returning `0x400 | byte` (queued) or `0x500 | byte`
+(refused). Firmware 2.6.16 adds mode 7, which pops up to three waiting 3DS replies and
+returns their count in the high byte followed by the bytes, allowing the page to drain a
+pipelined loader wait in one request. The loader uses these operations to read the
+running ROM's checksum, so Red, Blue and Yellow remain distinct even when the 3DS
+advertises a shared room ID. Mode 0 stops the raw stream, enters idle, and discards
+the loader's remaining replies so the next `GB_PEEK` can wait for the first battle action.
+The page currently keeps exactly one idle `0xFE` unit in flight while waiting for the
+loader's first `0xFF`. Firmware 2.6.16 and the page retain mode 7 and a bounded-pipeline
+implementation as an option; it is disabled in this build so hardware timing can be
+compared with the original one-at-a-time path.
+The ROM-read command header is then settled before its `0xFD` read preamble is sent. If
+the preamble is already queued when the 3DS moves into `Serial_ExchangeBytes`, its next
+idle serial clock can consume the preamble and leave the read waiting indefinitely.
+After raw mode ends, the first `GB_PEEK` sends one idle prompt so the 3DS can complete its
+next serial exchange; any non-action units are answered with `0xFE` until the first
+`0x60..0x6F` battle action is left for the ordinary battle sync.
+The raw stream carries the Gen 1 Colosseum trigger's universal loader, banked SRAM overlay,
+enemy party, and launcher; the 3DS never receives a modified Virtual Console title.
+
+GB_PEEK lets a host that clocks at its own pace (bit 4) read what the 3DS's player chose
+before it sends anything of its own, as a trade or battle with another player online needs:
+the 3DS's choice goes to the other player first, and the other player's comes back into the
+sync that follows. It is answered only between the host's own transfers: after a sync, a
+menu or a block, not during one. `range` is the sync range the host waits for (`0x60`,
+`0x70` or `0x80`). Flags bit 0 asks the board to answer any other byte the 3DS sends
+meanwhile, so that its game goes on to its next one. `result`:
+
+| Value | Meaning |
+| --- | --- |
+| 0 | `byte` is in `range`, or `0xFD` (a block's start): left for the transfer that takes it |
+| 1 | `byte` was another byte, answered |
+| 2 | `byte` is another byte, left (flags bit 0 clear) |
+| 3 | nothing from the 3DS yet |
+
+GB_AHEAD does the same for a block at the table. A 3DS sends nearly all of its block before it
+needs the other side's, and then waits for it as long as it takes, so a host can read the
+3DS's party, give it to the other game, and only then exchange the block with the real party
+in it. GB_WAITING holds the units that no transfer has taken yet, from the one numbered `from`;
+nothing is consumed. Flags bit 0 also keeps the block from opening. Each request keeps the
+block phase going, which otherwise ends after 400 ms without a transfer, so a host that
+waits repeats it. Firmware that answers it lists `vc-ahead` in its capabilities.
+| 4 | not now: the host is in a sync, menu or block, or the 3DS's side of one is still finishing |

@@ -12,6 +12,20 @@ import { md5 } from '../js/md5.js';
 import { EspDevice, FAST_BAUD, sleep } from '../js/esp.js';
 import { GbLinkSerial } from '../js/gblink.js';
 import { Bridge } from '../js/bridge.js';
+import { testGen1CartBattle } from './gen1-cart-battle.mjs';
+import { testGen1VcBattle } from './gen1-vc-battle.mjs';
+import { testGen1OnlineBattle } from './gen1-online-battle.mjs';
+import { testBufferedChoice } from './buffered-choice.mjs';
+import { testBattleRoles } from './battle-roles.mjs';
+import { testTradeCancel } from './trade-cancel.mjs';
+import { testTableWait } from './table-wait.mjs';
+import { testSyncTail } from './sync-tail.mjs';
+import { testLaterTables } from './later-tables.mjs';
+import { testHeldBlock } from './held-block.mjs';
+import { testBattleTurns } from './battle-turns.mjs';
+import { testBattleParties } from './battle-parties.mjs';
+import { testVcRooms } from './vc-rooms.mjs';
+import { testVcEmulatorLink, testVcBoardStateRace } from './vc-emulator-link.mjs';
 
 const hex = (bytes) => Buffer.from(bytes).toString('hex');
 const unhex = (text) => Uint8Array.from(Buffer.from(text, 'hex'));
@@ -80,9 +94,9 @@ for (const vector of vectors) {
     const events = [];
     adapter.addEventListener('resetloop', (event) => events.push(event.detail.looping));
     const telemetry = (count) => { const frame = new Uint8Array(25); frame[0] = 0x1d; frame[14] = count; adapter.deliver(1, frame); };
-    for (const count of [250, 251, 253]) telemetry(count);
+    for (const count of [240, 250, 253]) telemetry(count);
     check(events.length === 0, 'a few resets are not a loop');
-    for (const count of [255, 1, 3, 5]) telemetry(count);          // wraps past 255
+    for (const count of [255, 1, 10, 20, 30]) telemetry(count);    // wraps past 255, then crosses the threshold
     check(events.join() === 'true', 'a stream of resets is, across the counter wrapping');
     adapter.resets = [{ at: Date.now(), count: 5 }];
     telemetry(5);
@@ -339,6 +353,19 @@ class BlankNativeBoard extends FakeBoard {
     check(error?.code === 'no-firmware', `a blank chip that takes its port away is still a board without firmware (${error?.code})`);
     await esp.close();
 }
+
+await testGen1CartBattle(check);
+await testBufferedChoice(check);
+await testTradeCancel(check);
+await Promise.all([testTableWait(check), testSyncTail(check), testLaterTables(check), testHeldBlock(check)]);
+await testBattleTurns(check);
+await testBattleRoles(check);
+testVcRooms(check);
+await testGen1VcBattle(check);
+await testGen1OnlineBattle(check);
+await testBattleParties(check);
+await testVcEmulatorLink(check);
+await testVcBoardStateRace(check);
 
 console.log(failures ? `${failures} FAILED` : `all tests pass (${vectors.length} framing vectors)`);
 process.exit(failures ? 1 : 0);

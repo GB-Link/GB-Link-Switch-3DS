@@ -84,7 +84,7 @@ export class TradeSession {
         let taken = false;
         try {
             const reply = await device.command('LDN_ADAPTER host', 3000);
-            if (!reply.includes('LDN_ADAPTER host')) throw new ConnectionError('The board would not hand over its adapter link. Install the firmware in step 1 and try again.');
+            if (!reply.includes('LDN_ADAPTER host')) throw new ConnectionError('The board would not hand over its adapter link. Install its firmware again and retry.');
             taken = true;
             this.emit({ event: 'device', model: device.info?.chip, firmware: device.info?.version });
             // Driven by incoming frames; no local clock.
@@ -98,6 +98,7 @@ export class TradeSession {
             };
             this.phase('Waiting for the board to find the room');
             await this.pump(link, signal);
+            if (engine.trading) throw new ConnectionError(device.attached ? 'The Switch left the room during the trade.' : 'The ESP32 board stopped answering during the trade.');
         } finally {
             device.onAdapterFrame = null;
             this.pool?.close();
@@ -114,7 +115,7 @@ export class TradeSession {
         const device = this.device, engine = this.engine;
         const started = performance.now();
         const seconds = () => (performance.now() - started) / 1000;
-        let nextPoll = 0, lastFrames = 0, lastMoved = 0, announced = '';
+        let nextPoll = 0, lastFrames = 0, lastMoved = 0, announced = '', at = 0;
         while (!link.disconnected) {
             if (signal?.aborted) throw new CancelledError();
             if (this.failure) throw this.failure;
@@ -130,6 +131,9 @@ export class TradeSession {
             // the party exchange, so the first pool Pokémon arrives in time.
             if (this.pool && !this.poolAsked && engine.established) { this.poolAsked = true; this.firstFromPool(signal); }
             if (this.pool?.closed && this.poolAsked && !this.poolLost) this.poolDropped(signal);
+            // How far the Switch is: 1 in its room, asking to join its group, 2 in the group
+            const step = engine.established ? 2 : link.connected ? 1 : 0;
+            if (step > at) { at = step; this.emit({ event: 'step', step }); }
             const now = seconds();
             if (link.hostFrames !== lastFrames) { lastFrames = link.hostFrames; lastMoved = now; }
             if (link.connected && lastMoved > 0 && now - lastMoved > SILENT_S)
@@ -149,7 +153,7 @@ export class TradeSession {
         try { status = await this.device.bridgeStatus(); } catch { return null; }
         if (!status) return null;
         if (status.state === 'scan') {
-            if (this.device.hearsUnreadableRoom) return 'The board hears a Switch\'s room but cannot read it: the keys it holds do not match. Replace the keys in step 1 with a prod.keys from your own Switch.';
+            if (this.device.hearsUnreadableRoom) return 'The board hears a Switch\'s room but cannot read it: the keys it holds do not match. Replace them, under the board’s Options, with a prod.keys from your own Switch.';
             return 'The board is looking for a FireRed or LeafGreen room. Open the Trade Center on the Switch as the group leader.';
         }
         if (status.state === 'stopped' || status.state === 'idle') return 'The board is not looking for a room. Unplug it and plug it back in.';

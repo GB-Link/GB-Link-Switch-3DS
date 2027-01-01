@@ -77,6 +77,7 @@ const cancelUnoffered = (leader, engine) => {
     check(engine.commits === 1 && received?.slot === 1 && pk3.parse(received.pk3).nickname === 'HOSTMON', 'one trade, into the offered slot');
     const started = events.findIndex((e) => e.event === 'trading');
     check(started > events.findIndex((e) => e.event === 'offer') && started < events.indexOf(received), 'the page hears the trade start, after which it cannot be called off');
+    check(events.filter((e) => e.event === 'step').map((e) => e.step).join() === '1,2', 'the page hears both steps, each once: in the room, then in the group');
     check(engine.done, 'both left the menu');
     check(!port.commands.includes('LDN_BRIDGE_STOP') && port.adapter === 'uart', 'the board kept its bridge, and took its adapter link back');
     check(port.frames.out > 100 && port.frames.in > 100, `adapter frames both ways (${port.frames.in} in, ${port.frames.out} out)`);
