@@ -1,5 +1,5 @@
 /**
- * An ESP32 board with the GB-Link Switch LDN firmware, in its 3DS mode: it joins the 3DS's Virtual Console room over local
+ * An ESP32 board with the GB-Link Switch 3DS firmware, in its 3DS mode: it joins the 3DS's Virtual Console room over local
  * wireless, or hosts one for it, and stands in for the 3DS's end of a link cable. The page drives that cable over WebSerial:
  *  - startXfer(): the page clocks every transfer, as a Game Boy that is the master (the trade and battle code: pool, online; the
  *    emulated game, VcEmulatorLink).

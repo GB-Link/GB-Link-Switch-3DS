@@ -1,7 +1,10 @@
-# GB-Link Switch LDN
+# GB-Link Switch 3DS
 
-Trade and battle with Pokémon FireRed and LeafGreen on the Nintendo Switch, from a real
-Game Boy Advance, from a game played in your browser, or from your PC.
+Trade and battle with Pokémon FireRed and LeafGreen on the Nintendo Switch, and with Red,
+Blue, Yellow, Gold, Silver and Crystal on a 3DS: from a real Game Boy or Game Boy Advance,
+from a game played in your browser, from your PC, or with players online.
+
+**On the Nintendo Switch**
 
 - **GBA to Switch.** A GBA running FireRed, LeafGreen or Emerald joins the Switch's
   Trade Center or Colosseum over the Switch's own local wireless, as if it were another
@@ -23,10 +26,18 @@ Game Boy Advance, from a game played in your browser, or from your PC.
   the Physical/Special split, the Pocket Casino and more). You need only the ESP32 board.
 - **Save backup and restore.** The same Mystery Gift link copies the Switch's FireRed or
   LeafGreen save to the page as a `.sav` file, or writes a `.sav` back.
-- **3DS Virtual Console.** A board with this firmware also links Red, Blue,
-  Yellow, Gold, Silver and Crystal on a 3DS: with a Game Boy, a game played in your
-  browser, the Wonder Trade pool, or players online at https://pokemon.gblink.io. Pick *3DS* at
-  the top of the page; see *3DS Virtual Console* below.
+
+**On a 3DS**, with the games' Virtual Console releases
+
+- **Game Boy to 3DS.** A Game Boy or Game Boy Color with the real cartridge trades and
+  battles with the 3DS through a GB-Link and the ESP32 board, with or without a computer.
+- **Emulator.** A game played in the web page trades and battles with the 3DS. You need only
+  the ESP32 board.
+- **Online.** Trade and battle with players at https://pokemon.gblink.io, on a Game Boy, in
+  an emulator or on another 3DS. You need only the ESP32 board.
+- **Wonder Trade.** Trade with an online pool. You need only the ESP32 board.
+
+Pick *3DS* at the top of the page; see [3DS Virtual Console](#3ds-virtual-console).
 
 Everything is set up and played from **<https://switch.gblink.io>**.
 
@@ -39,8 +50,8 @@ Emerald on a GBA against FireRed on a Switch. Photos by AngeloftheNight091.
 ## How it works
 
 The Switch's local wireless is a Wi-Fi network. An ESP32 board joins it the way a
-second Switch would. On the GBA side, something has to stand in for the Wireless Adapter
-in the link port, and there are two ways to do it:
+second Switch would, and joins a 3DS's room the same way. On the GBA side, something has
+to stand in for the Wireless Adapter in the link port, and there are two ways to do it:
 
 - **A [GB-Link](https://github.com/GB-Link/GBLink-Firmware) adapter** in the link port,
   with the ESP32 board in the GB-Link's expansion port, on three wires, or with both on

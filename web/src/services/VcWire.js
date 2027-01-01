@@ -1,5 +1,5 @@
 /**
- * The ESP32 board's binary console (GB-Link Switch LDN firmware, docs/SERIAL_PROTOCOL.md), as far as the 3DS needs it.
+ * The ESP32 board's binary console (GB-Link Switch 3DS firmware, docs/SERIAL_PROTOCOL.md), as far as the 3DS needs it.
  * COBS frames, each ended by 0x00:
  *   version:1 | kind:1 | request:4 LE | session:4 LE | length:2 LE | payload | crc32:4 LE
  * In its 3DS mode the board runs the Game Boy wrapper, and kinds 8 (to the board) and 9 (from it) carry the wrapper's own host
